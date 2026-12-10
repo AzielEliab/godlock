@@ -3265,3 +3265,22 @@ describe("Aziel handles pretty paths", () => {
     assert.match(robots, /Content-Signal: search=yes, ai-input=yes, ai-train=yes/);
   });
 });
+
+describe("LLM identity block on /llms.txt and /ai.txt (2026-12-10)", () => {
+  it("starts both machine files with '# Aziel Eliab', then the identity block, then the live-generated text", async () => {
+    const { LLMS_IDENTITY_PREFIX } = await import("./src/llmsText.js");
+    assert.ok(LLMS_IDENTITY_PREFIX.startsWith("# Aziel Eliab\n"));
+    assert.ok(LLMS_IDENTITY_PREFIX.endsWith("\n---\n\n"));
+    const env = mockEnv();
+    const llms = await (await worker.fetch(new Request("https://godlock.uk/llms.txt"), env)).text();
+    const ai = await (await worker.fetch(new Request("https://godlock.uk/ai.txt"), env)).text();
+    assert.equal(llms.split("\n")[0], "# Aziel Eliab");
+    assert.equal(ai.split("\n")[0], "# Aziel Eliab");
+    assert.ok(llms.startsWith(LLMS_IDENTITY_PREFIX));
+    assert.ok(ai.startsWith(LLMS_IDENTITY_PREFIX));
+    // The text after the identity block is the unchanged live generator output.
+    assert.ok(llms.slice(LLMS_IDENTITY_PREFIX.length).length > 0);
+    assert.match(llms.slice(LLMS_IDENTITY_PREFIX.length), /^# GodLock\n/);
+    assert.equal(ai, llms);
+  });
+});

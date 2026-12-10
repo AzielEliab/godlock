@@ -5,6 +5,7 @@ import {
   canonicalJson,
   checkPublicLedgerEntry,
   hashPayload,
+  ledgerKeyName,
   ledgerKeyRedacted,
   publicEntry,
   publicLedgerPayload,
@@ -241,5 +242,60 @@ describe("SEC-060 public ledger projection", () => {
     assert.equal(ledgerKeyRedacted("keyboard"), false);
     assert.equal(ledgerKeyRedacted("token_count"), true);
     assert.equal(ledgerKeyRedacted("secretary"), true);
+  });
+
+  it("folds NFKC lookalikes and zero-width characters before the key check", () => {
+    const fullwidth = (ascii) => Array.from(ascii).map((ch) => {
+      const code = ch.charCodeAt(0);
+      return code >= 0x21 && code <= 0x7e ? String.fromCharCode(code + 0xfee0) : ch;
+    }).join("");
+    const fwToken = fullwidth("token");
+    const fwPassword = fullwidth("PASSWORD");
+    const zwspToken = "to\u200Bken";
+    const zwjSecret = "se\u200Dcret";
+    const zwApiKey = "api\u200B-\u200Dkey";
+    const keptLabel = "la\u200Bbel";
+    const cyrillicLookalike = "t\u043Eken";
+    assert.equal(ledgerKeyName(fwToken), "token");
+    assert.equal(ledgerKeyName(fwPassword), "password");
+    assert.equal(ledgerKeyName(zwspToken), "token");
+    assert.equal(ledgerKeyName(zwjSecret), "secret");
+    assert.equal(ledgerKeyName(zwApiKey), "api-key");
+    assert.equal(ledgerKeyName(keptLabel), "label");
+    assert.equal(ledgerKeyRedacted(fwToken), true);
+    assert.equal(ledgerKeyRedacted(zwspToken), true);
+    assert.equal(ledgerKeyRedacted(zwjSecret), true);
+    assert.equal(ledgerKeyRedacted(zwApiKey), true);
+    assert.equal(ledgerKeyRedacted(keptLabel), false);
+    assert.equal(ledgerKeyRedacted(cyrillicLookalike), false);
+    const stored = {
+      [fwToken]: "fw-token-value",
+      [fwPassword]: "fw-password-value",
+      [zwspToken]: "zwsp-token-value",
+      [zwjSecret]: "zwj-secret-value",
+      [zwApiKey]: "zw-api-key-value",
+      [keptLabel]: "kept-label",
+      author: "kept-author",
+      nested: {
+        [fullwidth("cookie")]: "fw-cookie-value",
+        ["bear\u200Ber"]: "zwsp-bearer-value",
+      },
+      [cyrillicLookalike]: "cyrillic-lookalike-kept",
+    };
+    const visible = JSON.stringify(publicEntry(storedRow(stored)));
+    for (const secret of [
+      "fw-token-value",
+      "fw-password-value",
+      "zwsp-token-value",
+      "zwj-secret-value",
+      "zw-api-key-value",
+      "fw-cookie-value",
+      "zwsp-bearer-value",
+    ]) {
+      assert.equal(visible.includes(secret), false, secret);
+    }
+    assert.match(visible, /kept-label/);
+    assert.match(visible, /kept-author/);
+    assert.match(visible, /cyrillic-lookalike-kept/);
   });
 });

@@ -5,8 +5,10 @@
  *
  * Each counter change is one upsert. If the counter cannot be read, or that
  * upsert does not return success: true, the submission is refused. An empty,
- * null, or undefined write result is a refusal. A missing store is the
- * same refusal. Expired-row cleanup is best-effort and is not the quota.
+ * null, or undefined write result is a refusal, and so is success: "true" or
+ * success: 1. A missing store is the same refusal. A write that does not
+ * finish within GUARD_WRITE_TIMEOUT_MS is a refusal. The in-flight statement
+ * is not cancelled. Expired-row cleanup is best-effort and is not the quota.
  * Overlapping requests can still both read the same count before either upsert lands.
  */
 import { sha256hex } from "./ledger.js";
@@ -15,6 +17,7 @@ import { REFUSE } from "./challengeText.js";
 export const SUBMIT_RATE_WINDOW_MS = 60 * 1000;
 export const SUBMIT_RATE_MAX = 8;
 export const SUBMIT_DUP_WINDOW_MS = 120 * 1000;
+export const GUARD_WRITE_TIMEOUT_MS = 5000;
 
 const RATE_MSG = "Too many submits from this client. Try again shortly.";
 const DUP_MSG = "Identical challenge text was already submitted. Try again shortly.";
@@ -39,10 +42,19 @@ async function readGuard(env, kind, key) {
   ).bind(kind, key).first();
 }
 
-async function writeGuard(env, kind, key, lastMs, count) {
-  const result = await env.DB.prepare(
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error("submit guard write timed out")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+async function writeGuard(env, kind, key, lastMs, count, timeoutMs) {
+  const pending = env.DB.prepare(
     "INSERT INTO submit_guard(kind, key, last_ms, count) VALUES(?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET last_ms=excluded.last_ms, count=excluded.count",
   ).bind(kind, key, lastMs, count).run();
+  const result = await withTimeout(pending, timeoutMs);
   if (!result || result.success !== true) throw new Error("submit guard write rejected");
 }
 
@@ -67,6 +79,9 @@ async function cleanupGuard(env, nowMs) {
 
 export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), opts = {}) {
   const recordHash = !opts || opts.recordHash !== false;
+  const writeTimeoutMs = opts && Number(opts.writeTimeoutMs) > 0
+    ? Number(opts.writeTimeoutMs)
+    : GUARD_WRITE_TIMEOUT_MS;
   const fingerprint = submitFingerprint(request);
   const textSha256 = sha256hex(String(text));
   if (!env || !env.DB) return guardUnavailable(fingerprint, textSha256);
@@ -117,8 +132,8 @@ export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), o
     ? (Number(ipRow.count) || 0) + 1
     : 1;
   try {
-    await writeGuard(env, "ip", fingerprint, nowMs, ipCount);
-    if (recordHash) await writeGuard(env, "hash", textSha256, nowMs, 1);
+    await writeGuard(env, "ip", fingerprint, nowMs, ipCount, writeTimeoutMs);
+    if (recordHash) await writeGuard(env, "hash", textSha256, nowMs, 1, writeTimeoutMs);
   } catch {
     return guardUnavailable(fingerprint, textSha256);
   }

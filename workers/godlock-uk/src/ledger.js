@@ -2,7 +2,16 @@
  * Append-only hash-chain ledger matching aziel_library/core.py _ledger.
  * previous_hash = last entry_hash or 64 zeros.
  * Canonical JSON: sorted keys, separators comma-colon, WITHOUT entry_hash.
- * entry_hash = sha256(that).
+ * entry_hash = sha256(that stored canonical entry, including the full payload).
+ *
+ * Public readers do not receive that payload. publicEntry builds a projection:
+ * salt_b64, hash_b64, password, token, and weighing are removed at every depth,
+ * and every string is passed through hideInternalDetermination. The projection
+ * is not the hashed payload when any of that changes.
+ * public_payload_hash = sha256(canonical public projection).
+ * Recompute entry_hash from the public payload only when projection_equals_stored
+ * is true. The ledger walk (verifyLedger, receipt proof) recomputes entry_hash
+ * from the stored row.
  * Author: Aziel Eliab.
  */
 import { createHash } from "node:crypto";
@@ -129,24 +138,75 @@ export async function ledgerEntriesForId(env, id) {
   return out;
 }
 
-export function publicEntry(row) {
-  let payload = {};
-  try { payload = JSON.parse(row.payload_json || "{}"); } catch { payload = {}; }
-  const safe = { ...payload };
-  delete safe.salt_b64;
-  delete safe.hash_b64;
-  delete safe.password;
-  delete safe.token;
-  delete safe.weighing;
-  for (const k of Object.keys(safe)) {
-    if (typeof safe[k] === "string") safe[k] = hideInternalDetermination(safe[k]);
+export const PUBLIC_REDACT_KEYS = new Set(["salt_b64", "hash_b64", "password", "token", "weighing"]);
+
+export const PUBLIC_HASH_SCOPE = "public_payload_hash covers the public projection. entry_hash covers the stored canonical entry, including the full payload. Recompute entry_hash from the public payload only when projection_equals_stored is true.";
+
+export function publicLedgerPayload(value) {
+  if (value == null) return null;
+  const t = typeof value;
+  if (t === "string") return hideInternalDetermination(value);
+  if (t === "number") return Number.isFinite(value) ? value : null;
+  if (t === "boolean") return value;
+  if (Array.isArray(value)) return value.map((item) => publicLedgerPayload(item));
+  if (t === "object") {
+    const out = {};
+    for (const key of Object.keys(value)) {
+      if (PUBLIC_REDACT_KEYS.has(key)) continue;
+      out[key] = publicLedgerPayload(value[key]);
+    }
+    return out;
   }
+  return hideInternalDetermination(String(value));
+}
+
+export function publicEntry(row) {
+  const source = row || {};
+  let parsed = {};
+  let parsedOk = false;
+  try {
+    const value = JSON.parse(source.payload_json || "{}");
+    if (value && typeof value === "object") {
+      parsed = value;
+      parsedOk = true;
+    }
+  } catch {
+    parsed = {};
+  }
+  const payload = publicLedgerPayload(parsedOk ? parsed : {});
   return {
-    sequence: row.sequence,
+    sequence: source.sequence,
+    timestamp_utc: source.timestamp_utc,
+    action: source.action,
+    payload,
+    previous_hash: source.previous_hash,
+    entry_hash: source.entry_hash,
+    public_payload_hash: hashPayload(payload),
+    projection_equals_stored: parsedOk && canonicalJson(parsed) === canonicalJson(payload),
+    hash_scope: PUBLIC_HASH_SCOPE,
+  };
+}
+
+/** Check the public projection hash. Does not treat that projection as the stored preimage. */
+export function checkPublicLedgerEntry(entry) {
+  const row = entry || {};
+  const payload = row.payload === undefined ? {} : row.payload;
+  const public_payload_hash = hashPayload(payload);
+  const fromPublic = hashPayload({
+    sequence: Number(row.sequence),
     timestamp_utc: row.timestamp_utc,
     action: row.action,
-    payload: safe,
+    payload,
     previous_hash: row.previous_hash,
-    entry_hash: row.entry_hash,
+  });
+  const entry_hash_matches_public_payload = fromPublic === String(row.entry_hash || "");
+  const equalsStored = row.projection_equals_stored === true;
+  return {
+    ok: public_payload_hash === String(row.public_payload_hash || ""),
+    public_payload_hash,
+    entry_hash_covers: "stored",
+    public_payload_hash_covers: "public projection",
+    entry_hash_matches_public_payload,
+    claim_ok: equalsStored ? entry_hash_matches_public_payload : !entry_hash_matches_public_payload,
   };
 }

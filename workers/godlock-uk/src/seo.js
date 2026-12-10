@@ -3293,6 +3293,7 @@ export function siteOpenApi() {
             "200": { description: "Receipt + TRIAD_V3 display (round of combined × 100). Original receipt rows are kept." },
             "400": { description: "GODLOCK-NULL-ARG, GODLOCK-EMPTY-TEXT, or GODLOCK-NOT-RELATIVE — nothing queued or archived" },
             "429": { description: "GODLOCK-RATE-LIMIT or GODLOCK-DUP-TEXT — Retry-After" },
+            "503": { description: "GODLOCK-GUARD-UNAVAILABLE — counter could not be read or stored; nothing scored or archived" },
           },
         },
       },

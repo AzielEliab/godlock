@@ -875,7 +875,7 @@ export function verifyBody({ report, paste }) {
     errors: v.errors || [],
     verified_utc: new Date().toISOString(),
   };
-  return `${pasteHashSection(paste)}<div class="card"><h2 class="${cls}">${title}</h2><p class="muted">The ledger is walked. Each entry_hash is recomputed from canonical JSON (sorted keys, comma-colon separators) without the stored hash. Isolated submissions stay in the archive and are omitted from the public feed. Challenge ledger walk stays distinct from ACT-RECEIPT and from the first-screen paste-hash above.</p><pre class="verify">${esc(JSON.stringify(safe, null, 2))}</pre><p class="actions"><a class="button" href="/">Back</a></p></div>`;
+  return `${pasteHashSection(paste)}<div class="card"><h2 class="${cls}">${title}</h2><p class="muted">The ledger is walked. Each entry_hash is recomputed from the stored canonical entry (sorted keys, comma-colon separators, full payload) without the stored hash. A public receipt payload is a separate projection: public_payload_hash covers that projection. Recompute entry_hash from the shown payload only when the projection left the payload unchanged. Isolated submissions stay in the archive and are omitted from the public feed. Challenge ledger walk stays distinct from ACT-RECEIPT and from the first-screen paste-hash above.</p><pre class="verify">${esc(JSON.stringify(safe, null, 2))}</pre><p class="actions"><a class="button" href="/">Back</a></p></div>`;
 }
 
 export function reasonBody({ stats } = {}) {
@@ -1108,7 +1108,13 @@ export function receiptBody({ id, row, entries, stats }) {
     return `<div class="card"><h2>Not found</h2><p>No public receipt for ${esc(id)}.</p><p><a class="button" href="/">Back</a></p></div>`;
   }
   const chain = (entries || []).map((e) => {
-    return `<article class="card"><p class="muted">#${esc(e.sequence)} · ${esc(e.action)} · ${esc(when(e.timestamp_utc))}</p><p class="hash">entry ${esc(e.entry_hash)}</p><p class="hash muted">prev ${esc(e.previous_hash)}</p><pre class="verify">${esc(JSON.stringify(e.payload, null, 2))}</pre></article>`;
+    const relation = e.projection_equals_stored === true
+      ? " This projection matches the stored payload."
+      : e.projection_equals_stored === false
+        ? " This projection is not the stored payload."
+        : "";
+    const pub = e.public_payload_hash ? `<p class="hash muted">public ${esc(e.public_payload_hash)}</p>` : "";
+    return `<article class="card"><p class="muted">#${esc(e.sequence)} · ${esc(e.action)} · ${esc(when(e.timestamp_utc))}</p><p class="hash">entry ${esc(e.entry_hash)}</p><p class="hash muted">prev ${esc(e.previous_hash)}</p>${pub}<p class="muted">Shown payload is the public projection. public_payload_hash covers that projection. entry_hash covers the stored entry.${esc(relation)}</p><pre class="verify">${esc(JSON.stringify(e.payload, null, 2))}</pre></article>`;
   }).join("");
   const s = stats || {};
   return `${answerCard(row, false)}${steerPanel(s.steer)}${chain || ""}<p class="actions"><a class="button" href="/">Back</a></p>`;

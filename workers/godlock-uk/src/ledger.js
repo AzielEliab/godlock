@@ -12,11 +12,14 @@
  * those fragments stay, including label, author, note, text_sha256,
  * content_sha256, score_after, challenge_preview, and receipt_id. A name that
  * contains a fragment is removed (token_count, secretary). Before that check,
- * the name is NFKC-normalized and zero-width characters (ZWSP, ZWNJ, ZWJ, word
- * joiner, BOM) are removed, then compared without case. Fullwidth letters fold.
- * Letters from another script do not. Every string value
- * still passes through hideInternalDetermination. The projection is not the
- * hashed payload when any of that changes.
+ * format characters (Cf), nonspacing marks (Mn), enclosing marks (Me), and
+ * tag characters (U+E0000–U+E007F) are removed, the name is NFKC-normalized,
+ * those characters are removed again, and the result is compared without case.
+ * That covers BOM, the word joiner, ZWJ, ZWNJ, bidi controls, combining marks,
+ * and enclosing marks. Fullwidth letters fold. Letters from another script do
+ * not. Plain visible letters, including non-Latin letters, stay. Every string
+ * value still passes through hideInternalDetermination. The projection is not
+ * the hashed payload when any of that changes.
  * public_payload_hash = sha256(canonical public projection).
  * Recompute entry_hash from the public payload only when projection_equals_stored
  * is true. The ledger walk (verifyLedger, receipt proof) recomputes entry_hash
@@ -162,11 +165,16 @@ export const PUBLIC_REDACT_FRAGMENTS = [
   "weighing",
 ];
 
-const LEDGER_KEY_INVISIBLE = /[\u200B\u200C\u200D\u2060\uFEFF]/g;
+const LEDGER_KEY_NOISE = /[\p{Cf}\p{Mn}\p{Me}\u{E0000}-\u{E007F}]/gu;
+
+function stripLedgerKeyNoise(value) {
+  LEDGER_KEY_NOISE.lastIndex = 0;
+  return String(value).replace(LEDGER_KEY_NOISE, "");
+}
 
 export function ledgerKeyName(key) {
   const raw = String(key == null ? "" : key);
-  return raw.normalize("NFKC").replace(LEDGER_KEY_INVISIBLE, "").toLowerCase();
+  return stripLedgerKeyNoise(stripLedgerKeyNoise(raw).normalize("NFKC")).toLowerCase();
 }
 
 export function ledgerKeyRedacted(key) {

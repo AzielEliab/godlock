@@ -6,9 +6,13 @@
  * Each counter change is one upsert. If the counter cannot be read, or that
  * upsert does not return success: true, the submission is refused. An empty,
  * null, or undefined write result is a refusal, and so is success: "true" or
- * success: 1. A missing store is the same refusal. A write that does not
- * finish within GUARD_WRITE_TIMEOUT_MS is a refusal. The in-flight statement
- * is not cancelled. Expired-row cleanup is best-effort and is not the quota.
+ * success: 1. A missing store is the same refusal. A hash-counter write that
+ * throws is a refusal, the same as an IP-counter write that throws. A read,
+ * the cleanup delete, and a write that do not finish within
+ * GUARD_WRITE_TIMEOUT_MS are refusals. Each of those waits on an
+ * AbortController. The timer is cleared when the attempt finishes, so a
+ * finished attempt cannot abort later. A late result after the refusal is
+ * not success. Other cleanup errors stay best-effort and are not the quota.
  * Overlapping requests can still both read the same count before either upsert lands.
  */
 import { sha256hex } from "./ledger.js";
@@ -36,25 +40,80 @@ function retryAfterSec(lastMs, windowMs, nowMs) {
   return Math.max(1, Math.ceil(remain / 1000));
 }
 
-async function readGuard(env, kind, key) {
-  return env.DB.prepare(
-    "SELECT last_ms, count FROM submit_guard WHERE kind=? AND key=?",
-  ).bind(kind, key).first();
+function guardTimeoutError() {
+  const err = new Error("submit guard timed out");
+  err.guardTimeout = true;
+  return err;
 }
 
-function withTimeout(promise, ms) {
-  let timer;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error("submit guard write timed out")), ms);
+function attachGuardSignal(stmt, signal) {
+  if (!stmt || !signal) return;
+  try {
+    stmt.guardSignal = signal;
+  } catch {
+    /* a sealed driver statement still races the deadline */
+  }
+}
+
+async function withDeadline(ms, run) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  let settled = false;
+  try {
+    return await new Promise((resolve, reject) => {
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        reject(guardTimeoutError());
+      };
+      if (ac.signal.aborted) {
+        fail();
+        return;
+      }
+      ac.signal.addEventListener("abort", fail, { once: true });
+      Promise.resolve()
+        .then(() => run(ac.signal))
+        .then((value) => {
+          if (settled) return;
+          if (ac.signal.aborted) {
+            fail();
+            return;
+          }
+          settled = true;
+          resolve(value);
+        }, (err) => {
+          if (settled) return;
+          if (ac.signal.aborted) {
+            fail();
+            return;
+          }
+          settled = true;
+          reject(err);
+        });
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readGuard(env, kind, key, timeoutMs) {
+  return withDeadline(timeoutMs, (signal) => {
+    const stmt = env.DB.prepare(
+      "SELECT last_ms, count FROM submit_guard WHERE kind=? AND key=?",
+    ).bind(kind, key);
+    attachGuardSignal(stmt, signal);
+    return stmt.first();
   });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function writeGuard(env, kind, key, lastMs, count, timeoutMs) {
-  const pending = env.DB.prepare(
-    "INSERT INTO submit_guard(kind, key, last_ms, count) VALUES(?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET last_ms=excluded.last_ms, count=excluded.count",
-  ).bind(kind, key, lastMs, count).run();
-  const result = await withTimeout(pending, timeoutMs);
+  const result = await withDeadline(timeoutMs, (signal) => {
+    const stmt = env.DB.prepare(
+      "INSERT INTO submit_guard(kind, key, last_ms, count) VALUES(?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET last_ms=excluded.last_ms, count=excluded.count",
+    ).bind(kind, key, lastMs, count);
+    attachGuardSignal(stmt, signal);
+    return stmt.run();
+  });
   if (!result || result.success !== true) throw new Error("submit guard write rejected");
 }
 
@@ -69,12 +128,19 @@ function guardUnavailable(fingerprint, textSha256) {
   };
 }
 
-async function cleanupGuard(env, nowMs) {
+async function cleanupGuard(env, nowMs, timeoutMs) {
   if (!env || !env.DB) return;
   const cut = nowMs - Math.max(SUBMIT_RATE_WINDOW_MS, SUBMIT_DUP_WINDOW_MS) * 2;
   try {
-    await env.DB.prepare("DELETE FROM submit_guard WHERE last_ms < ?").bind(cut).run();
-  } catch { /* first run */ }
+    await withDeadline(timeoutMs, (signal) => {
+      const stmt = env.DB.prepare("DELETE FROM submit_guard WHERE last_ms < ?").bind(cut);
+      attachGuardSignal(stmt, signal);
+      return stmt.run();
+    });
+  } catch (err) {
+    if (err && err.guardTimeout) throw err;
+    /* first run */
+  }
 }
 
 export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), opts = {}) {
@@ -85,11 +151,15 @@ export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), o
   const fingerprint = submitFingerprint(request);
   const textSha256 = sha256hex(String(text));
   if (!env || !env.DB) return guardUnavailable(fingerprint, textSha256);
-  await cleanupGuard(env, nowMs);
+  try {
+    await cleanupGuard(env, nowMs, writeTimeoutMs);
+  } catch {
+    return guardUnavailable(fingerprint, textSha256);
+  }
 
   let ipRow = null;
   try {
-    ipRow = await readGuard(env, "ip", fingerprint);
+    ipRow = await readGuard(env, "ip", fingerprint, writeTimeoutMs);
   } catch {
     return guardUnavailable(fingerprint, textSha256);
   }
@@ -111,7 +181,7 @@ export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), o
   if (recordHash) {
     let hashRow = null;
     try {
-      hashRow = await readGuard(env, "hash", textSha256);
+      hashRow = await readGuard(env, "hash", textSha256, writeTimeoutMs);
     } catch {
       return guardUnavailable(fingerprint, textSha256);
     }

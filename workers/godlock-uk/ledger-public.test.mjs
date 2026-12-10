@@ -298,4 +298,63 @@ describe("SEC-060 public ledger projection", () => {
     assert.match(visible, /kept-author/);
     assert.match(visible, /cyrillic-lookalike-kept/);
   });
+
+  it("strips format characters, marks, and tag characters before the key check", () => {
+    const samples = [
+      ["BOM", 0xFEFF],
+      ["word joiner", 0x2060],
+      ["ZWJ", 0x200D],
+      ["ZWNJ", 0x200C],
+      ["ZWSP", 0x200B],
+      ["combining acute", 0x0301],
+      ["combining cedilla", 0x0327],
+      ["enclosing circle", 0x20DD],
+      ["enclosing square", 0x20DE],
+      ["enclosing keycap", 0x20E3],
+    ];
+    for (let cp = 0x202A; cp <= 0x202E; cp++) samples.push(["bidi " + cp.toString(16), cp]);
+    for (let cp = 0x2066; cp <= 0x2069; cp++) samples.push(["bidi " + cp.toString(16), cp]);
+    for (const [label, cp] of samples) {
+      const raw = "to" + String.fromCodePoint(cp) + "ken";
+      assert.equal(ledgerKeyName(raw), "token", label);
+      assert.equal(ledgerKeyRedacted(raw), true, label);
+      const stored = { [raw]: label + "-secret", label: "kept-plain" };
+      const visible = JSON.stringify(publicEntry(storedRow(stored)));
+      assert.equal(visible.includes(label + "-secret"), false, label);
+      assert.match(visible, /kept-plain/);
+    }
+    for (let cp = 0xE0000; cp <= 0xE007F; cp++) {
+      const raw = "to" + String.fromCodePoint(cp) + "ken";
+      assert.equal(ledgerKeyName(raw), "token", "tag " + cp.toString(16));
+      assert.equal(ledgerKeyRedacted(raw), true, "tag " + cp.toString(16));
+    }
+    const noise = /[\p{Cf}\p{Mn}\p{Me}]/u;
+    let seen = 0;
+    for (let cp = 0; cp <= 0x10FFFF; cp++) {
+      if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+      const ch = String.fromCodePoint(cp);
+      if (!noise.test(ch)) continue;
+      seen++;
+      assert.equal(ledgerKeyName("to" + ch + "ken"), "token", "U+" + cp.toString(16));
+    }
+    assert.ok(seen >= 2000);
+  });
+
+  it("leaves plain visible letters unchanged, including non-Latin letters", () => {
+    const names = ["label", "café", "niño", "токен", "中文", "あいう", "한글", "كتاب", "שלום", "ελληνικά"];
+    for (const name of names) {
+      assert.equal(ledgerKeyName(name), name.normalize("NFKC").toLowerCase(), name);
+      assert.equal(ledgerKeyRedacted(name), false, name);
+      const stored = { [name]: "kept-" + name };
+      const pub = publicEntry(storedRow(stored));
+      assert.equal(pub.payload[name], "kept-" + name, name);
+      assert.equal(Object.keys(pub.payload).includes(name), true, name);
+    }
+    assert.equal(ledgerKeyName("tóken"), "tóken");
+    assert.equal(ledgerKeyRedacted("tóken"), false);
+    assert.equal(ledgerKeyName("la\uFEFFbel"), "label");
+    assert.equal(ledgerKeyRedacted("la\uFEFFbel"), false);
+    const ordinary = publicEntry(storedRow({ ["la\uFEFFbel"]: "kept-label" }));
+    assert.equal(ordinary.payload["la\uFEFFbel"], "kept-label");
+  });
 });

@@ -162,6 +162,9 @@ function submitEnv(opts = {}) {
         }
         if (/INSERT INTO submit_guard/.test(q)) {
           if (opts.guardWriteError) throw new Error("d1 write failed");
+          if (Object.prototype.hasOwnProperty.call(opts, "guardWriteResult")) {
+            return opts.guardWriteResult;
+          }
           guard.set(gkey(bound[0], bound[1]), { last_ms: bound[2], count: bound[3] });
         }
         if (/DELETE FROM submit_guard/.test(q)) {
@@ -469,6 +472,28 @@ describe("submit anti-spam", () => {
     assert.doesNotMatch(JSON.stringify(j), /d1 read failed/i);
     assert.equal(rec.receipts.length, 0);
     assert.equal(rec.ledger.length, 0);
+  });
+
+  it("refuses the submission when the counter write result is empty, null, or undefined", async () => {
+    const cases = [
+      { label: "empty", result: {} },
+      { label: "null", result: null },
+      { label: "undefined", result: undefined },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const rec = submitEnv({ guardWriteResult: item.result });
+      const res = await postSubmit(rec.env, { text: VALID }, { "CF-Connecting-IP": "203.0.113." + (71 + index) });
+      assert.equal(res.status, 503, item.label);
+      const j = await res.json();
+      assert.equal(j.ok, false, item.label);
+      assert.equal(j.code, REFUSE.GUARD_UNAVAILABLE, item.label);
+      assert.equal(j.scored, false, item.label);
+      assert.equal(j.archived, false, item.label);
+      assert.doesNotMatch(JSON.stringify(j), /submit guard write rejected/i);
+      assert.equal(rec.receipts.length, 0, item.label);
+      assert.equal(rec.ledger.length, 0, item.label);
+      assert.equal(rec.guard.size, 0, item.label);
+    }
   });
 
   it("refuses a submission when the counter store is missing", async () => {

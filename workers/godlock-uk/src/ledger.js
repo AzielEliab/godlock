@@ -4,10 +4,16 @@
  * Canonical JSON: sorted keys, separators comma-colon, WITHOUT entry_hash.
  * entry_hash = sha256(that stored canonical entry, including the full payload).
  *
- * Public readers do not receive that payload. publicEntry builds a projection:
- * salt_b64, hash_b64, password, token, and weighing are removed at every depth,
- * and every string is passed through hideInternalDetermination. The projection
- * is not the hashed payload when any of that changes.
+ * Public readers do not receive that payload. publicEntry builds a projection.
+ * A key is removed at every depth when its name contains, ignoring case, one of:
+ * token, password, secret, cookie, bearer, authorization, api-key, api_key,
+ * apikey, salt_b64, hash_b64, weighing. That covers Token, TOKEN, api_token,
+ * authToken, x-api-key, and Authorization. Ordinary names that do not contain
+ * those fragments stay, including label, author, note, text_sha256,
+ * content_sha256, score_after, challenge_preview, and receipt_id. A name that
+ * contains a fragment is removed (token_count, secretary). Every string value
+ * still passes through hideInternalDetermination. The projection is not the
+ * hashed payload when any of that changes.
  * public_payload_hash = sha256(canonical public projection).
  * Recompute entry_hash from the public payload only when projection_equals_stored
  * is true. The ledger walk (verifyLedger, receipt proof) recomputes entry_hash
@@ -138,7 +144,28 @@ export async function ledgerEntriesForId(env, id) {
   return out;
 }
 
-export const PUBLIC_REDACT_KEYS = new Set(["salt_b64", "hash_b64", "password", "token", "weighing"]);
+export const PUBLIC_REDACT_FRAGMENTS = [
+  "token",
+  "password",
+  "secret",
+  "cookie",
+  "bearer",
+  "authorization",
+  "api-key",
+  "api_key",
+  "apikey",
+  "salt_b64",
+  "hash_b64",
+  "weighing",
+];
+
+export function ledgerKeyRedacted(key) {
+  const name = String(key == null ? "" : key).toLowerCase();
+  for (const fragment of PUBLIC_REDACT_FRAGMENTS) {
+    if (name.includes(fragment)) return true;
+  }
+  return false;
+}
 
 export const PUBLIC_HASH_SCOPE = "public_payload_hash covers the public projection. entry_hash covers the stored canonical entry, including the full payload. Recompute entry_hash from the public payload only when projection_equals_stored is true.";
 
@@ -152,7 +179,7 @@ export function publicLedgerPayload(value) {
   if (t === "object") {
     const out = {};
     for (const key of Object.keys(value)) {
-      if (PUBLIC_REDACT_KEYS.has(key)) continue;
+      if (ledgerKeyRedacted(key)) continue;
       out[key] = publicLedgerPayload(value[key]);
     }
     return out;

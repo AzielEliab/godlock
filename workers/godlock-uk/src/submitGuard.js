@@ -4,7 +4,8 @@
  * No captcha vendor. Author: Aziel Eliab.
  *
  * Each counter change is one upsert. If the counter cannot be read, or that
- * upsert cannot be stored, the submission is refused. A missing store is the
+ * upsert does not return success: true, the submission is refused. An empty,
+ * null, or undefined write result is a refusal. A missing store is the
  * same refusal. Expired-row cleanup is best-effort and is not the quota.
  * Overlapping requests can still both read the same count before either upsert lands.
  */
@@ -42,7 +43,7 @@ async function writeGuard(env, kind, key, lastMs, count) {
   const result = await env.DB.prepare(
     "INSERT INTO submit_guard(kind, key, last_ms, count) VALUES(?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET last_ms=excluded.last_ms, count=excluded.count",
   ).bind(kind, key, lastMs, count).run();
-  if (result && result.success === false) throw new Error("submit guard write rejected");
+  if (!result || result.success !== true) throw new Error("submit guard write rejected");
 }
 
 function guardUnavailable(fingerprint, textSha256) {

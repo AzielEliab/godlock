@@ -25,6 +25,7 @@ function submitEnv(opts = {}) {
   const rescores = [];
   const heartbeats = new Map();
   const guard = new Map();
+  const signals = [];
   const metadata = new Map([
     ["current_score", "50"],
     ["views", "0"],
@@ -35,10 +36,31 @@ function submitEnv(opts = {}) {
     return String(kind) + "\0" + String(key);
   }
 
+  function hangUntilAbort(signal) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve({ success: true, last_ms: 1, count: 1 }), 2000);
+      if (signal && typeof signal.addEventListener === "function") {
+        signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+      }
+    });
+  }
+
   function prepare(sql) {
     const q = String(sql);
     let bound = [];
+    let guardSignal = null;
     const stmt = {
+      op: /DELETE FROM submit_guard/.test(q) ? "delete"
+        : /SELECT last_ms, count FROM submit_guard/.test(q) ? "read"
+        : /INSERT INTO submit_guard/.test(q) ? "write"
+        : "other",
+      get guardSignal() {
+        return guardSignal;
+      },
+      set guardSignal(signal) {
+        guardSignal = signal;
+        if (signal) signals.push({ signal, op: stmt.op, kind: bound[0] });
+      },
       bind(...args) {
         bound = args;
         return stmt;
@@ -76,6 +98,8 @@ function submitEnv(opts = {}) {
         }
         if (/SELECT last_ms, count FROM submit_guard/.test(q)) {
           if (opts.guardReadError) throw new Error("d1 read failed");
+          if (opts.guardReadHang && bound[0] === "ip") return hangUntilAbort(guardSignal);
+          if (opts.guardHashReadHang && bound[0] === "hash") return hangUntilAbort(guardSignal);
           const row = guard.get(gkey(bound[0], bound[1]));
           return row ? { last_ms: row.last_ms, count: row.count } : null;
         }
@@ -163,6 +187,7 @@ function submitEnv(opts = {}) {
         }
         if (/INSERT INTO submit_guard/.test(q)) {
           if (opts.guardWriteError) throw new Error("d1 write failed");
+          if (opts.guardHashWriteError && bound[0] === "hash") throw new Error("d1 hash write failed");
           if (opts.guardWriteHang) {
             return new Promise((resolve) => {
               releaseHang = () => resolve({ success: true });
@@ -171,9 +196,13 @@ function submitEnv(opts = {}) {
           if (Object.prototype.hasOwnProperty.call(opts, "guardWriteResult")) {
             return opts.guardWriteResult;
           }
+          if (opts.guardWriteDelayMs) {
+            await new Promise((resolve) => setTimeout(resolve, opts.guardWriteDelayMs));
+          }
           guard.set(gkey(bound[0], bound[1]), { last_ms: bound[2], count: bound[3] });
         }
         if (/DELETE FROM submit_guard/.test(q)) {
+          if (opts.guardDeleteHang) return hangUntilAbort(guardSignal);
           const cut = Number(bound[0]) || 0;
           for (const [k, v] of guard) {
             if (v.last_ms < cut) guard.delete(k);
@@ -199,6 +228,7 @@ function submitEnv(opts = {}) {
     ledger,
     heartbeats,
     guard,
+    signals,
     metadata,
     releaseHang: () => releaseHang(),
   };
@@ -563,6 +593,105 @@ describe("submit anti-spam", () => {
     assert.equal(missing.ok, false);
     assert.equal(missing.code, REFUSE.GUARD_UNAVAILABLE);
     assert.equal(missing.status, 503);
+  });
+
+  it("refuses when the hash counter write fails and does not archive", async () => {
+    const rec = submitEnv({ guardHashWriteError: true });
+    const res = await postSubmit(rec.env, { text: VALID }, { "CF-Connecting-IP": "203.0.113.81" });
+    assert.equal(res.status, 503);
+    const j = await res.json();
+    assert.equal(j.ok, false);
+    assert.equal(j.code, REFUSE.GUARD_UNAVAILABLE);
+    assert.equal(j.scored, false);
+    assert.equal(j.archived, false);
+    assert.doesNotMatch(JSON.stringify(j), /d1 hash write failed/i);
+    assert.equal(rec.receipts.length, 0);
+    assert.equal(rec.ledger.length, 0);
+    assert.equal(rec.guard.has("hash\0" + sha256hex(VALID)), false);
+  });
+
+  it("clears the guard timer so a finished attempt cannot abort later", async () => {
+    const rec = submitEnv();
+    const req = new Request("https://godlock.uk/submit", {
+      method: "POST",
+      headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "203.0.113.82" },
+    });
+    const result = await checkSubmitGuard(rec.env, req, VALID, Date.now(), { writeTimeoutMs: 40 });
+    assert.equal(result.ok, true);
+    assert.ok(rec.signals.some((item) => item.op === "delete"));
+    assert.ok(rec.signals.some((item) => item.op === "read" && item.kind === "ip"));
+    assert.ok(rec.signals.some((item) => item.op === "read" && item.kind === "hash"));
+    assert.ok(rec.signals.some((item) => item.op === "write" && item.kind === "ip"));
+    assert.ok(rec.signals.some((item) => item.op === "write" && item.kind === "hash"));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.equal(result.ok, true);
+    for (const item of rec.signals) {
+      assert.equal(item.signal.aborted, false, item.op + " " + item.kind);
+    }
+  });
+
+  it("keeps a positive default timeout and still accepts a short counter write", async () => {
+    assert.equal(GUARD_WRITE_TIMEOUT_MS, 5000);
+    const seen = [];
+    const original = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms, ...args) {
+      seen.push(ms);
+      return original(fn, ms, ...args);
+    };
+    try {
+      const rec = submitEnv();
+      const req = new Request("https://godlock.uk/submit", {
+        method: "POST",
+        headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "203.0.113.83" },
+      });
+      const fast = await checkSubmitGuard(rec.env, req, VALID, Date.now());
+      assert.equal(fast.ok, true);
+      assert.ok(seen.filter((ms) => ms === 5000).length >= 5);
+      assert.equal(seen.includes(0), false);
+      assert.equal(seen.includes(undefined), false);
+    } finally {
+      globalThis.setTimeout = original;
+    }
+    const slowEnv = submitEnv({ guardWriteDelayMs: 40 });
+    const slowReq = new Request("https://godlock.uk/submit", {
+      method: "POST",
+      headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "203.0.113.84" },
+    });
+    const delayed = await checkSubmitGuard(slowEnv.env, slowReq, VALID, Date.now());
+    assert.equal(delayed.ok, true);
+    assert.equal(delayed.code, undefined);
+    assert.ok(slowEnv.guard.size >= 1);
+  });
+
+  it("refuses when a guard read or the cleanup delete does not finish", async () => {
+    const cases = [
+      { label: "delete", opts: { guardDeleteHang: true }, op: "delete", kind: undefined },
+      { label: "ip read", opts: { guardReadHang: true }, op: "read", kind: "ip" },
+      { label: "hash read", opts: { guardHashReadHang: true }, op: "read", kind: "hash" },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const rec = submitEnv(item.opts);
+      const req = new Request("https://godlock.uk/submit", {
+        method: "POST",
+        headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "203.0.113." + (90 + index) },
+      });
+      const started = Date.now();
+      const hung = await checkSubmitGuard(rec.env, req, VALID, Date.now(), { writeTimeoutMs: 30 });
+      const elapsed = Date.now() - started;
+      assert.ok(elapsed < 1000, item.label + " " + elapsed);
+      assert.equal(hung.ok, false, item.label);
+      assert.equal(hung.code, REFUSE.GUARD_UNAVAILABLE, item.label);
+      assert.equal(hung.status, 503, item.label);
+      assert.equal(hung.error, "Submit protection could not be recorded. Nothing was scored or archived.", item.label);
+      assert.doesNotMatch(hung.error, /timed out/i, item.label);
+      const hit = rec.signals.find((entry) => entry.op === item.op && (item.kind === undefined || entry.kind === item.kind));
+      assert.ok(hit, item.label);
+      assert.equal(hit.signal.aborted, true, item.label);
+      assert.equal(rec.receipts.length, 0, item.label);
+      assert.equal(rec.ledger.length, 0, item.label);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(hung.ok, false, item.label);
+    }
   });
 });
 

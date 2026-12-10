@@ -18,7 +18,7 @@ const VALID =
   "Functionally specified digital information joined to a translation reader is the steel class. Pretty spirals are not a proof.";
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-function submitEnv() {
+function submitEnv(opts = {}) {
   const receipts = [];
   const ledger = [];
   const rescores = [];
@@ -74,6 +74,7 @@ function submitEnv() {
           return { n: heartbeats.size };
         }
         if (/SELECT last_ms, count FROM submit_guard/.test(q)) {
+          if (opts.guardReadError) throw new Error("d1 read failed");
           const row = guard.get(gkey(bound[0], bound[1]));
           return row ? { last_ms: row.last_ms, count: row.count } : null;
         }
@@ -160,6 +161,7 @@ function submitEnv() {
           /* keep test rows */
         }
         if (/INSERT INTO submit_guard/.test(q)) {
+          if (opts.guardWriteError) throw new Error("d1 write failed");
           guard.set(gkey(bound[0], bound[1]), { last_ms: bound[2], count: bound[3] });
         }
         if (/DELETE FROM submit_guard/.test(q)) {
@@ -441,6 +443,44 @@ describe("submit anti-spam", () => {
     assert.equal(blocked.status, 429);
     assert.ok(blocked.retryAfter >= 1);
   });
+
+  it("refuses the submission when the counter cannot be stored", async () => {
+    const rec = submitEnv({ guardWriteError: true });
+    const res = await postSubmit(rec.env, { text: VALID }, { "CF-Connecting-IP": "203.0.113.61" });
+    assert.equal(res.status, 503);
+    const j = await res.json();
+    assert.equal(j.ok, false);
+    assert.equal(j.code, REFUSE.GUARD_UNAVAILABLE);
+    assert.equal(j.scored, false);
+    assert.equal(j.archived, false);
+    assert.doesNotMatch(JSON.stringify(j), /d1 write failed/i);
+    assert.equal(rec.receipts.length, 0);
+    assert.equal(rec.ledger.length, 0);
+  });
+
+  it("refuses the submission when the counter cannot be read", async () => {
+    const rec = submitEnv({ guardReadError: true });
+    const res = await postSubmit(rec.env, { text: VALID }, { "CF-Connecting-IP": "203.0.113.62" });
+    assert.equal(res.status, 503);
+    const j = await res.json();
+    assert.equal(j.ok, false);
+    assert.equal(j.code, REFUSE.GUARD_UNAVAILABLE);
+    assert.equal(j.archived, false);
+    assert.doesNotMatch(JSON.stringify(j), /d1 read failed/i);
+    assert.equal(rec.receipts.length, 0);
+    assert.equal(rec.ledger.length, 0);
+  });
+
+  it("refuses a submission when the counter store is missing", async () => {
+    const req = new Request("https://godlock.uk/submit", {
+      method: "POST",
+      headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "203.0.113.63" },
+    });
+    const missing = await checkSubmitGuard({}, req, VALID);
+    assert.equal(missing.ok, false);
+    assert.equal(missing.code, REFUSE.GUARD_UNAVAILABLE);
+    assert.equal(missing.status, 503);
+  });
 });
 
 describe("POST /submit refuses arguments that are not relative to intelligent design", () => {
@@ -609,5 +649,6 @@ describe("submit docs stay honest", () => {
     assert.match(post.summary, /relative to intelligent design/);
     assert.match(post.responses["429"].description, /GODLOCK-RATE-LIMIT/);
     assert.match(post.responses["429"].description, /GODLOCK-DUP-TEXT/);
+    assert.match(post.responses["503"].description, /GODLOCK-GUARD-UNAVAILABLE/);
   });
 });

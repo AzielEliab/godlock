@@ -73,6 +73,7 @@ export function helpDoc() {
     "## How to verify",
     "",
     "Walk the public hash-chained ledger: " + CANON_HOST + VERIFY_PATH,
+    "entry_hash covers the stored ledger entry. A public receipt payload is a projection; public_payload_hash covers that projection. Recompute entry_hash from the shown payload only when that projection left the payload unchanged.",
     "Public receipts: " + CANON_HOST + RECEIPTS_PATH,
     "Paste a first-screen SHA-256 on /verify (?hash=) to check the tip.",
     "Every scored challenge is hash-chained into an append-only ledger.",

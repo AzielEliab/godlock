@@ -14,6 +14,8 @@ permissions:
 # workflow file issue, 0s failure emails). Gate steps on env.HAS_CF_TOKEN.
 # Do not invent or commit tokens.
 # Cloudflare account id is public in wrangler.toml for both Workers.
+# Action refs are full commit SHAs. v4 and v3 below are the tags those commits
+# resolved to on 2026-12-10. Change a pin only after reviewing the new commit.
 
 jobs:
   godlock-uk:
@@ -32,11 +34,11 @@ jobs:
         run: |
           echo "CLOUDFLARE_API_TOKEN is not set; skipping deploy."
           exit 0
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: env.HAS_CF_TOKEN != ''
       - name: Deploy godlock-uk
         if: env.HAS_CF_TOKEN != ''
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ac575a9b822bea2bed97d0ab73aed238
@@ -59,11 +61,11 @@ jobs:
         run: |
           echo "CLOUDFLARE_API_TOKEN is not set; skipping deploy."
           exit 0
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         if: env.HAS_CF_TOKEN != ''
       - name: Deploy download-tracker
         if: env.HAS_CF_TOKEN != ''
-        uses: cloudflare/wrangler-action@v3
+        uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ac575a9b822bea2bed97d0ab73aed238

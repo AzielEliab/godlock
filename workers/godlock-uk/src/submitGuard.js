@@ -2,6 +2,11 @@
  * Honest submit anti-spam for GodLock.uk.
  * Per-IP / fingerprint window + identical-text sha256 window.
  * No captcha vendor. Author: Aziel Eliab.
+ *
+ * Each counter change is one upsert. If the counter cannot be read, or that
+ * upsert cannot be stored, the submission is refused. A missing store is the
+ * same refusal. Expired-row cleanup is best-effort and is not the quota.
+ * Overlapping requests can still both read the same count before either upsert lands.
  */
 import { sha256hex } from "./ledger.js";
 import { REFUSE } from "./challengeText.js";
@@ -12,6 +17,7 @@ export const SUBMIT_DUP_WINDOW_MS = 120 * 1000;
 
 const RATE_MSG = "Too many submits from this client. Try again shortly.";
 const DUP_MSG = "Identical challenge text was already submitted. Try again shortly.";
+const GUARD_MSG = "Submit protection could not be recorded. Nothing was scored or archived.";
 
 export function submitFingerprint(request) {
   const ip = request.headers.get("CF-Connecting-IP")
@@ -27,21 +33,27 @@ function retryAfterSec(lastMs, windowMs, nowMs) {
 }
 
 async function readGuard(env, kind, key) {
-  if (!env || !env.DB) return null;
-  try {
-    return await env.DB.prepare(
-      "SELECT last_ms, count FROM submit_guard WHERE kind=? AND key=?",
-    ).bind(kind, key).first();
-  } catch {
-    return null;
-  }
+  return env.DB.prepare(
+    "SELECT last_ms, count FROM submit_guard WHERE kind=? AND key=?",
+  ).bind(kind, key).first();
 }
 
 async function writeGuard(env, kind, key, lastMs, count) {
-  if (!env || !env.DB) return;
-  await env.DB.prepare(
+  const result = await env.DB.prepare(
     "INSERT INTO submit_guard(kind, key, last_ms, count) VALUES(?, ?, ?, ?) ON CONFLICT(kind, key) DO UPDATE SET last_ms=excluded.last_ms, count=excluded.count",
   ).bind(kind, key, lastMs, count).run();
+  if (result && result.success === false) throw new Error("submit guard write rejected");
+}
+
+function guardUnavailable(fingerprint, textSha256) {
+  return {
+    ok: false,
+    code: REFUSE.GUARD_UNAVAILABLE,
+    error: GUARD_MSG,
+    status: 503,
+    fingerprint,
+    text_sha256: textSha256,
+  };
 }
 
 async function cleanupGuard(env, nowMs) {
@@ -56,9 +68,15 @@ export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), o
   const recordHash = !opts || opts.recordHash !== false;
   const fingerprint = submitFingerprint(request);
   const textSha256 = sha256hex(String(text));
+  if (!env || !env.DB) return guardUnavailable(fingerprint, textSha256);
   await cleanupGuard(env, nowMs);
 
-  const ipRow = await readGuard(env, "ip", fingerprint);
+  let ipRow = null;
+  try {
+    ipRow = await readGuard(env, "ip", fingerprint);
+  } catch {
+    return guardUnavailable(fingerprint, textSha256);
+  }
   if (ipRow && (nowMs - Number(ipRow.last_ms || 0)) < SUBMIT_RATE_WINDOW_MS) {
     const n = Number(ipRow.count) || 0;
     if (n >= SUBMIT_RATE_MAX) {
@@ -75,7 +93,12 @@ export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), o
   }
 
   if (recordHash) {
-    const hashRow = await readGuard(env, "hash", textSha256);
+    let hashRow = null;
+    try {
+      hashRow = await readGuard(env, "hash", textSha256);
+    } catch {
+      return guardUnavailable(fingerprint, textSha256);
+    }
     if (hashRow && (nowMs - Number(hashRow.last_ms || 0)) < SUBMIT_DUP_WINDOW_MS) {
       return {
         ok: false,
@@ -95,7 +118,9 @@ export async function checkSubmitGuard(env, request, text, nowMs = Date.now(), o
   try {
     await writeGuard(env, "ip", fingerprint, nowMs, ipCount);
     if (recordHash) await writeGuard(env, "hash", textSha256, nowMs, 1);
-  } catch { /* schema not ready; submit itself needs D1 */ }
+  } catch {
+    return guardUnavailable(fingerprint, textSha256);
+  }
 
   return { ok: true, fingerprint, text_sha256: textSha256 };
 }

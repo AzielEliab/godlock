@@ -13,6 +13,7 @@
  * paste-hash yes/no; cite, don't merge; crawlers don't re-expand; AI ingest ≠ tarball.
  * Not an anonymity network. Author: Aziel Eliab.
  */
+import { LLMS_TXT } from "./llmsText.js";
 import { randomBytes } from "node:crypto";
 import { json, html, corsHeaders, stampContentSignal, wantsJson, readCookie } from "./http.js";
 import {
@@ -1095,7 +1096,7 @@ async function handleGodlock(request, env, ctx) {
       }
       if (path === "/llms.txt") {
         const sot = await fetchSurvivalSot(env);
-        return new Response(llmsDoc(sot, await runtimeProvenance()), { headers: { "Content-Type": "text/plain; charset=utf-8", ...corsHeaders() } });
+        return new Response(LLMS_TXT, { headers: { "Content-Type": "text/plain; charset=utf-8", ...corsHeaders() } });
       }
       if (path === "/ai.txt") {
         const sot = await fetchSurvivalSot(env);

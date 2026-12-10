@@ -11,7 +11,10 @@
  * authToken, x-api-key, and Authorization. Ordinary names that do not contain
  * those fragments stay, including label, author, note, text_sha256,
  * content_sha256, score_after, challenge_preview, and receipt_id. A name that
- * contains a fragment is removed (token_count, secretary). Every string value
+ * contains a fragment is removed (token_count, secretary). Before that check,
+ * the name is NFKC-normalized and zero-width characters (ZWSP, ZWNJ, ZWJ, word
+ * joiner, BOM) are removed, then compared without case. Fullwidth letters fold.
+ * Letters from another script do not. Every string value
  * still passes through hideInternalDetermination. The projection is not the
  * hashed payload when any of that changes.
  * public_payload_hash = sha256(canonical public projection).
@@ -159,8 +162,20 @@ export const PUBLIC_REDACT_FRAGMENTS = [
   "weighing",
 ];
 
+const LEDGER_KEY_INVISIBLE = /[\u200B\u200C\u200D\u2060\uFEFF]/g;
+
+export function ledgerKeyName(key) {
+  const raw = String(key == null ? "" : key);
+  return raw.normalize("NFKC").replace(LEDGER_KEY_INVISIBLE, "").toLowerCase();
+}
+
 export function ledgerKeyRedacted(key) {
-  const name = String(key == null ? "" : key).toLowerCase();
+  let name;
+  try {
+    name = ledgerKeyName(key);
+  } catch {
+    return true;
+  }
   for (const fragment of PUBLIC_REDACT_FRAGMENTS) {
     if (name.includes(fragment)) return true;
   }

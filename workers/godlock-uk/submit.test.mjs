@@ -7,7 +7,7 @@ import {
   validateChallengeText,
   visibleChallengeText,
 } from "./src/challengeText.js";
-import { checkSubmitGuard, SUBMIT_RATE_MAX, submitFingerprint } from "./src/submitGuard.js";
+import { checkSubmitGuard, GUARD_WRITE_TIMEOUT_MS, SUBMIT_RATE_MAX, submitFingerprint } from "./src/submitGuard.js";
 import { sha256hex } from "./src/ledger.js";
 import { hashReceipt } from "./src/engine.js";
 import { homeBody } from "./src/ui.js";
@@ -19,6 +19,7 @@ const VALID =
 const EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 function submitEnv(opts = {}) {
+  let releaseHang = () => {};
   const receipts = [];
   const ledger = [];
   const rescores = [];
@@ -162,6 +163,11 @@ function submitEnv(opts = {}) {
         }
         if (/INSERT INTO submit_guard/.test(q)) {
           if (opts.guardWriteError) throw new Error("d1 write failed");
+          if (opts.guardWriteHang) {
+            return new Promise((resolve) => {
+              releaseHang = () => resolve({ success: true });
+            });
+          }
           if (Object.prototype.hasOwnProperty.call(opts, "guardWriteResult")) {
             return opts.guardWriteResult;
           }
@@ -194,6 +200,7 @@ function submitEnv(opts = {}) {
     heartbeats,
     guard,
     metadata,
+    releaseHang: () => releaseHang(),
   };
 }
 
@@ -494,6 +501,57 @@ describe("submit anti-spam", () => {
       assert.equal(rec.ledger.length, 0, item.label);
       assert.equal(rec.guard.size, 0, item.label);
     }
+  });
+
+  it("refuses a counter write unless success is boolean true", async () => {
+    const cases = [
+      { label: "string true", result: { success: "true" } },
+      { label: "number 1", result: { success: 1 } },
+    ];
+    for (const [index, item] of cases.entries()) {
+      const rec = submitEnv({ guardWriteResult: item.result });
+      const res = await postSubmit(rec.env, { text: VALID }, { "CF-Connecting-IP": "203.0.113." + (74 + index) });
+      assert.equal(res.status, 503, item.label);
+      const j = await res.json();
+      assert.equal(j.ok, false, item.label);
+      assert.equal(j.code, REFUSE.GUARD_UNAVAILABLE, item.label);
+      assert.equal(j.archived, false, item.label);
+      assert.equal(item.result.success !== true, true, item.label);
+      assert.equal(rec.receipts.length, 0, item.label);
+      assert.equal(rec.ledger.length, 0, item.label);
+    }
+  });
+
+  it("refuses when the IP counter write fails on the rate-only path", async () => {
+    const unrelated = "The quarterly earnings of the retail sector beat estimates after the holiday season in London.";
+    const rec = submitEnv({ guardWriteResult: {} });
+    const res = await postSubmit(rec.env, { text: unrelated }, { "CF-Connecting-IP": "203.0.113.76" });
+    assert.equal(res.status, 503);
+    const j = await res.json();
+    assert.equal(j.ok, false);
+    assert.equal(j.code, REFUSE.GUARD_UNAVAILABLE);
+    assert.notEqual(j.code, REFUSE.NOT_RELATIVE);
+    assert.equal(j.archived, false);
+    assert.equal(rec.receipts.length, 0);
+    assert.equal(rec.ledger.length, 0);
+    assert.equal(rec.guard.size, 0);
+  });
+
+  it("refuses when the counter write does not finish in time", async () => {
+    assert.equal(GUARD_WRITE_TIMEOUT_MS > 0, true);
+    const rec = submitEnv({ guardWriteHang: true });
+    const req = new Request("https://godlock.uk/submit", {
+      method: "POST",
+      headers: { "User-Agent": "Mozilla/5.0", "CF-Connecting-IP": "203.0.113.77" },
+    });
+    const hung = await checkSubmitGuard(rec.env, req, VALID, Date.now(), { writeTimeoutMs: 30 });
+    rec.releaseHang();
+    assert.equal(hung.ok, false);
+    assert.equal(hung.code, REFUSE.GUARD_UNAVAILABLE);
+    assert.equal(hung.status, 503);
+    assert.doesNotMatch(hung.error, /timed out/i);
+    assert.equal(rec.receipts.length, 0);
+    assert.equal(rec.guard.size, 0);
   });
 
   it("refuses a submission when the counter store is missing", async () => {

@@ -5,6 +5,7 @@ import {
   canonicalJson,
   checkPublicLedgerEntry,
   hashPayload,
+  ledgerKeyRedacted,
   publicEntry,
   publicLedgerPayload,
 } from "./src/ledger.js";
@@ -156,5 +157,89 @@ describe("SEC-060 public ledger projection", () => {
     assert.equal(check.ok, true);
     assert.equal(check.entry_hash_matches_public_payload, true);
     assert.equal(check.claim_ok, true);
+  });
+
+  it("redacts key-name case variants and fragments without dropping ordinary keys", () => {
+    const stored = {
+      label: "Yes",
+      author: "Aziel Eliab",
+      note: "the word secret stays in this prose",
+      text_sha256: "abc",
+      content_sha256: "def",
+      score_after: 50,
+      challenge_preview: "a public question",
+      receipt_id: "r1",
+      summary: "kept summary",
+      keyboard: "not-a-credential",
+      nested: {
+        Token: "case-token",
+        TOKEN: "upper-token",
+        api_token: "api-token-value",
+        authToken: "auth-token-value",
+        "x-api-key": "api-key-value",
+        "X-Api-Key": "header-api-key",
+        Authorization: "authz-value",
+        password: "pw-lower",
+        Password: "pw-mixed",
+        secret: "sec-value",
+        cookie: "cookie-value",
+        bearer: "bearer-value",
+        headers: {
+          x_api_key: "underscore-key",
+          ApiKey: "joined-key",
+        },
+        kept: {
+          author: "still-author",
+          label: "still-yes",
+        },
+      },
+      token_count: "fragment-token-count",
+      secretary: "fragment-secretary",
+    };
+    const pub = publicEntry(storedRow(stored));
+    const visible = JSON.stringify(pub);
+    for (const secret of [
+      "case-token",
+      "upper-token",
+      "api-token-value",
+      "auth-token-value",
+      "api-key-value",
+      "header-api-key",
+      "authz-value",
+      "pw-lower",
+      "pw-mixed",
+      "sec-value",
+      "cookie-value",
+      "bearer-value",
+      "underscore-key",
+      "joined-key",
+      "fragment-token-count",
+      "fragment-secretary",
+    ]) {
+      assert.equal(visible.includes(secret), false, secret);
+    }
+    assert.equal(pub.payload.author, "Aziel Eliab");
+    assert.equal(pub.payload.note, "the word secret stays in this prose");
+    assert.equal(pub.payload.text_sha256, "abc");
+    assert.equal(pub.payload.content_sha256, "def");
+    assert.equal(pub.payload.score_after, 50);
+    assert.equal(pub.payload.challenge_preview, "a public question");
+    assert.equal(pub.payload.receipt_id, "r1");
+    assert.equal(pub.payload.summary, "kept summary");
+    assert.equal(pub.payload.keyboard, "not-a-credential");
+    assert.equal(pub.payload.nested.kept.author, "still-author");
+    assert.equal(pub.payload.nested.kept.label, "still-yes");
+    assert.deepEqual(pub.payload.nested.headers, {});
+    assert.equal(pub.payload.token_count, undefined);
+    assert.equal(pub.payload.secretary, undefined);
+    assert.equal(ledgerKeyRedacted("Token"), true);
+    assert.equal(ledgerKeyRedacted("api_token"), true);
+    assert.equal(ledgerKeyRedacted("x-api-key"), true);
+    assert.equal(ledgerKeyRedacted("Authorization"), true);
+    assert.equal(ledgerKeyRedacted("author"), false);
+    assert.equal(ledgerKeyRedacted("text_sha256"), false);
+    assert.equal(ledgerKeyRedacted("keyboard"), false);
+    assert.equal(ledgerKeyRedacted("token_count"), true);
+    assert.equal(ledgerKeyRedacted("secretary"), true);
   });
 });

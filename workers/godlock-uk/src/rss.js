@@ -16,6 +16,8 @@ import {
   IDENTITY_ANSWER,
   REASON_PATH,
   RECEIPTS_PATH,
+  ATOM_PATH,
+  FEED_JSON_PATH,
   RSS_PATH,
   RUNTIME_PATH,
   SITE,
@@ -28,6 +30,8 @@ import {
 
 export const RSS_RECEIPT_LIMIT = 50;
 export const RSS_SELF = CANON_HOST + RSS_PATH;
+export const ATOM_SELF = CANON_HOST + ATOM_PATH;
+export const FEED_JSON_SELF = CANON_HOST + FEED_JSON_PATH;
 
 const STANDING_PAGES = [
   { title: "GodLock", kind: "home", path: "/" },
@@ -71,6 +75,13 @@ export function rssDate(iso) {
   return new Date(ms).toUTCString();
 }
 
+/** ISO-8601. Empty when the source is missing or not a real timestamp. */
+export function feedIso(iso) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  return new Date(ms).toISOString();
+}
+
 function absolute(path) {
   if (!path || path === "/") return CANON_HOST + "/";
   return CANON_HOST + path;
@@ -88,6 +99,7 @@ function standingItems() {
       creator: AUTHOR,
       category: "",
       pubDate: "",
+      iso: "",
     };
   });
 }
@@ -114,6 +126,7 @@ function receiptItems(rows) {
       creator: "",
       category: collapse(row.label),
       pubDate: rssDate(row.created_utc),
+      iso: feedIso(row.created_utc),
       sort: Date.parse(row.created_utc),
     });
   }
@@ -123,6 +136,16 @@ function receiptItems(rows) {
     return bs - as;
   });
   return kept.slice(0, RSS_RECEIPT_LIMIT);
+}
+
+export function feedItems(rows) {
+  return receiptItems(rows).concat(standingItems());
+}
+
+function channelDescription() {
+  return hideInternalDetermination(
+    GODLOCK_SITE_BLURB + " Public pages and public receipts. Isolated receipts are omitted. Author " + AUTHOR + ".",
+  );
 }
 
 function itemXml(item) {
@@ -141,11 +164,9 @@ function itemXml(item) {
 }
 
 export function rssXml(rows) {
-  const receipts = receiptItems(rows);
-  const dated = receipts.find((item) => item.pubDate);
-  const description = hideInternalDetermination(
-    GODLOCK_SITE_BLURB + " Public pages and public receipts. Isolated receipts are omitted. Author " + AUTHOR + ".",
-  );
+  const items = feedItems(rows);
+  const dated = items.find((item) => item.pubDate);
+  const description = channelDescription();
   const lines = [
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
     "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">",
@@ -160,12 +181,73 @@ export function rssXml(rows) {
   ];
   if (dated) lines.push("    <lastBuildDate>" + xmlEscape(dated.pubDate) + "</lastBuildDate>");
   lines.push("    <generator>" + xmlEscape(SITE) + "</generator>");
-  for (const item of receipts) lines.push(itemXml(item));
-  for (const item of standingItems()) lines.push(itemXml(item));
+  for (const item of items) lines.push(itemXml(item));
   lines.push("  </channel>");
   lines.push("</rss>");
   lines.push("");
   return lines.join("\n");
+}
+
+function atomEntry(item) {
+  const lines = [
+    "  <entry>",
+    "    <title>" + xmlEscape(item.title) + "</title>",
+    "    <link href=\"" + xmlEscape(item.link) + "\" rel=\"alternate\"/>",
+    "    <id>" + xmlEscape(item.guid) + "</id>",
+  ];
+  if (item.iso) lines.push("    <updated>" + xmlEscape(item.iso) + "</updated>");
+  if (item.creator) lines.push("    <author><name>" + xmlEscape(item.creator) + "</name></author>");
+  if (item.category) lines.push("    <category term=\"" + xmlEscape(item.category) + "\"/>");
+  lines.push("    <summary>" + xmlEscape(item.description) + "</summary>");
+  lines.push("  </entry>");
+  return lines.join("\n");
+}
+
+/** Atom 1.0 of the same items as RSS. Undated standing pages omit updated. */
+export function atomXml(rows) {
+  const items = feedItems(rows);
+  const dated = items.find((item) => item.iso);
+  const lines = [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+    "<feed xmlns=\"http://www.w3.org/2005/Atom\" xml:lang=\"en-GB\">",
+    "  <title>" + xmlEscape(SITE) + "</title>",
+    "  <subtitle>" + xmlEscape(channelDescription()) + "</subtitle>",
+    "  <link href=\"" + xmlEscape(CANON_HOST + "/") + "\" rel=\"alternate\"/>",
+    "  <link href=\"" + xmlEscape(ATOM_SELF) + "\" rel=\"self\" type=\"application/atom+xml\"/>",
+    "  <id>" + xmlEscape(ATOM_SELF) + "</id>",
+  ];
+  if (dated) lines.push("  <updated>" + xmlEscape(dated.iso) + "</updated>");
+  lines.push("  <author><name>" + xmlEscape(AUTHOR) + "</name></author>");
+  for (const item of items) lines.push(atomEntry(item));
+  lines.push("</feed>");
+  lines.push("");
+  return lines.join("\n");
+}
+
+/** JSON Feed 1.1 of the same items as RSS. date_published only when a receipt has a timestamp. */
+export function feedJson(rows) {
+  const items = feedItems(rows);
+  return {
+    version: "https://jsonfeed.org/version/1.1",
+    title: SITE,
+    home_page_url: CANON_HOST + "/",
+    feed_url: FEED_JSON_SELF,
+    description: channelDescription(),
+    language: "en-GB",
+    authors: [{ name: AUTHOR }],
+    items: items.map((item) => {
+      const row = {
+        id: item.guid,
+        url: item.link,
+        title: item.title,
+        content_text: item.description,
+      };
+      if (item.iso) row.date_published = item.iso;
+      if (item.creator) row.authors = [{ name: item.creator }];
+      if (item.category) row.tags = [item.category];
+      return row;
+    }),
+  };
 }
 
 export async function publicRssRows(env) {

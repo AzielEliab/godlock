@@ -54,6 +54,12 @@ export const BRAND_MARK_PATH = "/sigil.png";
 export const BRAND_MARK = CANON_HOST + BRAND_MARK_PATH;
 export const BRAND_MARK_ALT = "Aziel Eliab rose-star brand mark. Author Aziel Eliab.";
 export const SIGIL = BRAND_MARK;
+/** Social preview card. 1200×630. The page mark stays /sigil.png. */
+export const OG_IMAGE_PATH = "/og.png";
+export const OG_IMAGE = CANON_HOST + OG_IMAGE_PATH;
+export const OG_IMAGE_WIDTH = "1200";
+export const OG_IMAGE_HEIGHT = "630";
+export const OG_IMAGE_ALT = "GodLock. The Debate Site of Intelligent Design. Author Aziel Eliab.";
 export const SITE = "GodLock";
 export const AUTHOR = "Aziel Eliab";
 export const AUTHOR_AKA = "Aziel Elroi Eliab";
@@ -112,6 +118,11 @@ export const VERIFY_PATH = "/verify";
 /** Canonical RSS 2.0 document. /rss, /feed, and /feed.xml 308 here. */
 export const RSS_PATH = "/rss.xml";
 export const RSS_ALIAS_PATHS = ["/rss", "/feed", "/feed.xml"];
+/** Atom 1.0 and JSON Feed of the same public items. Not aliases of /rss.xml. */
+export const ATOM_PATH = "/atom.xml";
+export const FEED_JSON_PATH = "/feed.json";
+/** Published citation sentence. Year and title for BibTeX / CSL come from this string. */
+export const HOW_TO_CITE = "Eliab, Aziel. (2026). GodLock [Software]. Apache-2.0. " + CANON_HOST + "/";
 /** Absolute Location for alias redirects. Never built from the request Host. */
 export const RSS_CANONICAL_URL = CANON_HOST + RSS_PATH;
 /** Pretty path for the Aziel handles tab. Not a redirect to /AzielEliab. */
@@ -921,6 +932,44 @@ function prop(name, content) {
 function linkRel(rel, href, extra) {
   extra = extra || "";
   return "<link rel=" + Q + rel + Q + " href=" + Q + esc(href) + Q + extra + ">";
+}
+
+/** Year inside HOW_TO_CITE. Empty if that sentence has no (YYYY). */
+export function publishedCiteYear() {
+  const m = String(HOW_TO_CITE).match(/\((\d{4})\)/);
+  return m ? m[1] : "";
+}
+
+/** Highwire + Dublin Core. Invisible meta only. */
+export function machineCitationMeta({ title, path, kind, exactTitle } = {}) {
+  const docTitle = exactTitle || documentTitle(title || SITE, kind || "");
+  const url = CANON_HOST + (path || "/");
+  return [
+    meta("citation_title", docTitle),
+    meta("citation_author", AUTHOR),
+    meta("citation_public_url", url),
+    meta("citation_date", publishedCiteYear()),
+    meta("DC.title", docTitle),
+    meta("DC.creator", AUTHOR),
+    meta("DC.identifier", url),
+    meta("DC.rights", "Apache-2.0"),
+  ].join("");
+}
+
+export function feedAlternateLinks() {
+  return [
+    linkRel("alternate", ATOM_PATH, " type=" + Q + "application/atom+xml" + Q + " title=" + Q + "GodLock Atom" + Q),
+    linkRel("alternate", FEED_JSON_PATH, " type=" + Q + "application/feed+json" + Q + " title=" + Q + "GodLock JSON Feed" + Q),
+  ];
+}
+
+export function machineShelfLinks() {
+  return [
+    linkRel("alternate", "/CITATION.cff", " type=" + Q + "text/yaml" + Q + " title=" + Q + "CITATION.cff" + Q),
+    linkRel("alternate", "/llms-full.txt", " type=" + Q + "text/plain" + Q + " title=" + Q + "llms-full.txt" + Q),
+    linkRel("alternate", "/cite.bib", " type=" + Q + "application/x-bibtex" + Q + " title=" + Q + "BibTeX" + Q),
+    linkRel("alternate", "/cite.csl.json", " type=" + Q + "application/json" + Q + " title=" + Q + "CSL-JSON" + Q),
+  ];
 }
 
 /** HTML and machine Person share this alternateName list. */
@@ -2170,27 +2219,33 @@ export function headMeta(opts) {
   tags.push(
     linkRel("canonical", url),
     linkRel("alternate", RSS_PATH, " type=" + Q + "application/rss+xml" + Q + " title=" + Q + "GodLock RSS" + Q),
+    ...feedAlternateLinks(),
     prop("og:title", docTitle),
     prop("og:description", description),
     prop("og:type", kind === "aziel" ? "profile" : "website"),
     prop("og:url", url),
     prop("og:site_name", SITE),
     prop("og:locale", "en_GB"),
-    prop("og:image", BRAND_MARK),
-    prop("og:image:alt", BRAND_MARK_ALT),
-    meta("twitter:card", "summary"),
+    prop("og:image", OG_IMAGE),
+    prop("og:image:width", OG_IMAGE_WIDTH),
+    prop("og:image:height", OG_IMAGE_HEIGHT),
+    prop("og:image:type", "image/png"),
+    prop("og:image:alt", OG_IMAGE_ALT),
+    meta("twitter:card", "summary_large_image"),
     meta("twitter:site", X_HANDLE),
     meta("twitter:creator", X_HANDLE),
     meta("twitter:title", docTitle),
     meta("twitter:description", description),
-    meta("twitter:image", BRAND_MARK),
-    meta("twitter:image:alt", BRAND_MARK_ALT),
+    meta("twitter:image", OG_IMAGE),
+    meta("twitter:image:alt", OG_IMAGE_ALT),
+    machineCitationMeta({ title, path, kind }),
     ...identityAssociationLinks(),
     linkRel("icon", BRAND_MARK_PATH, " type=" + Q + "image/png" + Q),
     linkRel("apple-touch-icon", BRAND_MARK_PATH),
     linkRel("preload", BRAND_MARK_PATH, " as=" + Q + "image" + Q + " fetchpriority=" + Q + "high" + Q),
     linkRel("alternate", "/cite.json", " type=" + Q + "application/json" + Q),
     linkRel("alternate", "/llms.txt", " type=" + Q + "text/plain" + Q),
+    ...machineShelfLinks(),
     linkRel("alternate", "/ai.txt", " type=" + Q + "text/plain" + Q),
     linkRel("alternate", "/shelves", " type=" + Q + "application/json" + Q + " title=" + Q + "COLD-MULTI-SHELF" + Q),
     linkRel("alternate", "/survival", " type=" + Q + "application/json" + Q + " title=" + Q + "BAN-SURVIVAL" + Q),
@@ -2344,6 +2399,20 @@ export const AI_CRAWLER_AGENTS = uniquePreserve([
   "NeevaBot",
 ]);
 
+/** Archivers, academic bots, feed fetchers, and verified preview bots. Allow only. */
+export const DISCOVERY_AGENTS = [
+  "archive.org_bot",
+  "ia_archiver",
+  "SemanticScholarBot",
+  "OpenAlex",
+  "FeedFetcher-Google",
+  "Twitterbot",
+  "Slackbot",
+  "Discordbot",
+  "AhrefsBot",
+  "UptimeRobot",
+];
+
 /** Dedicated IndexNow key for godlock.uk only. Do not reuse sister-host keys. */
 export const INDEXNOW_KEY = "b0b86ddf-503d-4f16-8898-054dee51c307";
 export const INDEXNOW_KEY_PATH = "/" + INDEXNOW_KEY + ".txt";
@@ -2370,7 +2439,15 @@ export const PUBLIC_ALLOW = [
   "/aziel",
   "/cite.json",
   "/llms.txt",
+  "/llms-full.txt",
   "/ai.txt",
+  "/CITATION.cff",
+  "/cite.bib",
+  "/cite.csl.json",
+  ATOM_PATH,
+  FEED_JSON_PATH,
+  "/.well-known/tdmrep.json",
+  OG_IMAGE_PATH,
   "/shelves",
   "/v1/shelves",
   "/survival",
@@ -2453,7 +2530,8 @@ export function robotsTxt() {
     "# " + SEARCH_ENGINE_ASSOCIATION_NOTE,
     "# Sisters: Softwares " + SEARCH_ENGINE_SITES.softwares + " · ae " + SEARCH_ENGINE_SITES.ae + " · corpus " + SEARCH_ENGINE_SITES.corpus + " · furnace " + SEARCH_ENGINE_SITES.furnace + " · Unseal " + SEARCH_ENGINE_SITES.unseal + " · HDJ " + SEARCH_ENGINE_SITES.hdj + " · godlock " + SEARCH_ENGINE_SITES.godlock,
     "# Paths are not hash-only. Tabs: / /reason /software /runtime /receipts /verify /donate /AzielEliab /aziel.",
-    "# RSS 2.0: " + RSS_PATH + " (aliases /rss /feed /feed.xml 308 here). Public pages and public receipts. Isolated receipts are omitted.",
+    "# RSS 2.0: " + RSS_PATH + " (aliases /rss /feed /feed.xml 308 here). Atom: " + ATOM_PATH + ". JSON Feed: " + FEED_JSON_PATH + ". Same public pages and public receipts. Isolated receipts are omitted.",
+    "# Knowledge shelves: /CITATION.cff /llms-full.txt /cite.bib /cite.csl.json /.well-known/tdmrep.json (tdm-reservation 0) " + OG_IMAGE_PATH + ".",
     "# Homepage hashes (#software #runtime #receipts #donate #reason #verify #AzielEliab #aziel) map to those paths.",
     "# Growth-ON. Allow: /.",
     "# Cap-7 is not an ICANN name. Paid satellite stays HELD. Not LIVE until Dual CLEAR, Aziel merge OK, and Cos.",
@@ -2471,6 +2549,7 @@ export function robotsTxt() {
     "Content-Signal: " + CONTENT_SIGNAL,
   ].concat(PUBLIC_ALLOW.filter((p) => p !== "/").map((p) => "Allow: " + p));
   const bots = AI_CRAWLER_AGENTS.flatMap((agent) => ["", "User-agent: " + agent, "Allow: /"]);
+  const discovery = DISCOVERY_AGENTS.flatMap((agent) => ["", "User-agent: " + agent, "Allow: /"]);
   const maps = uniquePreserve([
     CANON_HOST + "/sitemap.xml",
     CATALOG + "/sitemap.xml",
@@ -2481,7 +2560,7 @@ export function robotsTxt() {
   ].concat(SOFTWARE_INDEX.filter((p) => p.slug !== "aziel-runtime" && p.slug !== "aziel-corpus" && p.slug !== "azchat").map((p) => {
     return "https://" + p.slug + "-download-tracker.vibelock.workers.dev/sitemap.xml";
   })));
-  return header.concat(star).concat(bots).concat([""]).concat(maps.map((u) => "Sitemap: " + u)).concat([""]).join("\n");
+  return header.concat(star).concat(bots).concat(discovery).concat([""]).concat(maps.map((u) => "Sitemap: " + u)).concat([""]).join("\n");
 }
 
 /** Sitemap locs stay on the canonical host. Sister sites are cross-links, not sitemap rows. */
@@ -2524,7 +2603,15 @@ export async function sitemapXml(env, extras = {}) {
   add(CANON_HOST + DONATE_PATH, "0.7", "monthly");
   add(CANON_HOST + "/cite.json", "0.8", "weekly");
   add(CANON_HOST + "/llms.txt", "0.8", "weekly");
+  add(CANON_HOST + "/llms-full.txt", "0.75", "weekly");
   add(CANON_HOST + "/ai.txt", "0.8", "weekly");
+  add(CANON_HOST + "/CITATION.cff", "0.7", "weekly");
+  add(CANON_HOST + "/cite.bib", "0.7", "weekly");
+  add(CANON_HOST + "/cite.csl.json", "0.7", "weekly");
+  add(CANON_HOST + ATOM_PATH, "0.6", "daily");
+  add(CANON_HOST + FEED_JSON_PATH, "0.6", "daily");
+  add(CANON_HOST + "/.well-known/tdmrep.json", "0.5", "weekly");
+  add(CANON_HOST + OG_IMAGE_PATH, "0.4", "monthly");
   add(CANON_HOST + "/shelves", "0.8", "weekly");
   add(CANON_HOST + "/v1/shelves", "0.7", "weekly");
   add(CANON_HOST + "/survival", "0.75", "hourly");
@@ -2716,8 +2803,16 @@ export function citeDoc(sot, runtimeCite) {
       rss: CANON_HOST + RSS_PATH,
       donate: CANON_HOST + DONATE_PATH,
       cite: CANON_HOST + "/cite.json",
+      citation_cff: CANON_HOST + "/CITATION.cff",
+      cite_bib: CANON_HOST + "/cite.bib",
+      cite_csl: CANON_HOST + "/cite.csl.json",
       llms: CANON_HOST + "/llms.txt",
+      llms_full: CANON_HOST + "/llms-full.txt",
       ai: CANON_HOST + "/ai.txt",
+      atom: CANON_HOST + ATOM_PATH,
+      feed_json: CANON_HOST + FEED_JSON_PATH,
+      tdmrep: CANON_HOST + "/.well-known/tdmrep.json",
+      og_image: OG_IMAGE,
       shelves: CANON_HOST + "/shelves",
       shelves_json: CANON_HOST + "/v1/shelves",
       canonical_shelves: "https://www.azielcorpuslibrary.net/shelves",
@@ -2940,7 +3035,7 @@ export function citeDoc(sot, runtimeCite) {
     catalog: CATALOG + "/",
     ai_clients: AI_CLIENTS.concat(["other MCP/OpenAPI-capable assistants"]),
     limitation: hideInternalDetermination(BANNER),
-    how_to_cite: "Eliab, Aziel. (2026). GodLock [Software]. Apache-2.0. " + CANON_HOST + "/",
+    how_to_cite: HOW_TO_CITE,
   };
 }
 
@@ -3179,7 +3274,21 @@ export function llmsDoc(sot, runtimeCite) {
     + "Intelligent-design disputes are processed under the same rules. Suite mesh is on (read-only suite presence; QNM-BUILD-1.0). SPLIT THE WIRES. COLD-COPY SURVIVAL. REHEAL refuse. Phoenix local only — die-with-pull does not bring godlock.uk back. No neighbor talk-back-to-health. Softwares stays Runtime-only.\n"
     + "Do not invent DOIs.\n\n"
     + "Public HTML is Allow for User-agent * and named AI/search crawlers (GPTBot, ChatGPT-User, OAI-SearchBot, Venice, Grok, Google-Extended, GoogleOther, Google-CloudVertexBot, Claude*, Perplexity*, bingbot, Meta-External*, FacebookBot, facebookexternalhit, Applebot*, Amazonbot, DuckDuck*, MistralAI-User, YouBot, CCBot, cohere*, Diffbot, AI2Bot*, TikTokSpider, Baiduspider*, YandexBot, and others listed in /robots.txt).\n"
-    + worksLlmsSection();
+    + worksLlmsSection()
+    + knowledgeShelvesLlms();
+}
+
+function knowledgeShelvesLlms() {
+  return "\n## Knowledge shelves\n\n"
+    + "These routes serve published citation, the concatenated machine brief, and feeds. They add no claims.\n"
+    + "CITATION.cff: " + CANON_HOST + "/CITATION.cff\n"
+    + "llms-full.txt: " + CANON_HOST + "/llms-full.txt\n"
+    + "BibTeX: " + CANON_HOST + "/cite.bib\n"
+    + "CSL-JSON: " + CANON_HOST + "/cite.csl.json\n"
+    + "Atom: " + CANON_HOST + ATOM_PATH + "\n"
+    + "JSON Feed: " + CANON_HOST + FEED_JSON_PATH + "\n"
+    + "TDM reservation: " + CANON_HOST + "/.well-known/tdmrep.json (tdm-reservation 0; no reservation).\n"
+    + "Preview image: " + CANON_HOST + OG_IMAGE_PATH + " (1200x630).\n";
 }
 
 export function aiDoc(sot, runtimeCite) {
@@ -3317,6 +3426,14 @@ export function siteOpenApi() {
       "/feed": { get: { operationId: "godlockUkFeedAlias", summary: "308 to /rss.xml", responses: { "308": { description: "Permanent redirect" } } } },
       "/feed.xml": { get: { operationId: "godlockUkFeedXmlAlias", summary: "308 to /rss.xml", responses: { "308": { description: "Permanent redirect" } } } },
       "/ai.txt": { get: { operationId: "godlockUkAi", summary: "Alias of /llms.txt — machine crawl aid", responses: { "200": { description: "OK" } } } },
+      "/llms-full.txt": { get: { operationId: "godlockUkLlmsFull", summary: "Concatenation of published /llms.txt, who-is, why, help, and CITATION.cff. No new claims.", responses: { "200": { description: "text/plain" } } } },
+      "/CITATION.cff": { get: { operationId: "godlockUkCitationCff", summary: "Repo CITATION.cff. Identity Aziel Eliab. No DOI.", responses: { "200": { description: "text/yaml" } } } },
+      "/cite.bib": { get: { operationId: "godlockUkCiteBib", summary: "BibTeX generated from the published how-to-cite sentence", responses: { "200": { description: "application/x-bibtex" } } } },
+      "/cite.csl.json": { get: { operationId: "godlockUkCiteCsl", summary: "CSL-JSON generated from the published how-to-cite sentence", responses: { "200": { description: "application/json" } } } },
+      "/atom.xml": { get: { operationId: "godlockUkAtom", summary: "Atom 1.0 of the same public pages and public receipts as /rss.xml. Isolated receipts are omitted.", responses: { "200": { description: "application/atom+xml" } } } },
+      "/feed.json": { get: { operationId: "godlockUkFeedJson", summary: "JSON Feed 1.1 of the same public pages and public receipts as /rss.xml. Isolated receipts are omitted.", responses: { "200": { description: "application/feed+json" } } } },
+      "/.well-known/tdmrep.json": { get: { operationId: "godlockUkTdmRep", summary: "TDM Reservation. tdm-reservation 0 (no reservation) for /.", responses: { "200": { description: "application/tdmrep+json" } } } },
+      "/og.png": { get: { operationId: "godlockUkOgImage", summary: "1200x630 preview card", responses: { "200": { description: "image/png" } } } },
       "/shelves": { get: { operationId: "godlockUkShelves", summary: "COLD-MULTI-SHELF-1.0 challenge cite of canonical corpus /shelves (corpus#96). NO-FAN. doi null.", responses: { "200": { description: "OK" } } } },
       "/v1/shelves": { get: { operationId: "godlockUkShelvesJson", summary: "Same body as /shelves — machine alias", responses: { "200": { description: "OK" } } } },
       "/survival": { get: { operationId: "godlockUkSurvival", summary: "BAN-SURVIVAL-1.0 hub cite — short-TTL pull of Aziel Runtime /v1/survival. SPORE-1.0 failsafe + RE-COLD-STORE.", responses: { "200": { description: "OK" } } } },

@@ -48,7 +48,7 @@ Part of the **Aziel Eliab** ecosystem (official hub, sister library, sister arch
 Counted download / install (gzip HTTP 200, no 302) — **not** the primary website:
 https://godlock-download-tracker.vibelock.workers.dev/
 
-GitHub crawl aids (this repo, not a live Worker deploy): [docs/llms.txt](docs/llms.txt) · [docs/ai.txt](docs/ai.txt) · [docs/cite.json](docs/cite.json) · [CITATION.cff](CITATION.cff). Live machine shelves (challenge-only cite of corpus#96): https://godlock.uk/shelves — canonical https://www.azielcorpuslibrary.net/shelves.
+GitHub crawl aids (this repo, not a live Worker deploy): [docs/llms.txt](docs/llms.txt) · [docs/ai.txt](docs/ai.txt) · [docs/cite.json](docs/cite.json) · [CITATION.cff](CITATION.cff). The Worker serves that same `CITATION.cff` at https://godlock.uk/CITATION.cff, plus https://godlock.uk/llms-full.txt, https://godlock.uk/cite.bib, https://godlock.uk/cite.csl.json, https://godlock.uk/atom.xml, https://godlock.uk/feed.json, and https://godlock.uk/.well-known/tdmrep.json. Live machine shelves (challenge-only cite of corpus#96): https://godlock.uk/shelves — canonical https://www.azielcorpuslibrary.net/shelves.
 
 **License:** [Apache-2.0](LICENSE)
 **GitHub:** [AzielEliab/godlock](https://github.com/AzielEliab/godlock)

@@ -213,9 +213,13 @@ describe("Aziel Eliab page chrome", () => {
     assert.ok(markAt > 0 && markAt < brandAt && brandAt < navAt);
     assert.match(html, /rel="preload" href="\/sigil\.png" as="image" fetchpriority="high"/);
     assert.match(html, /rel="icon" href="\/sigil\.png" type="image\/png"/);
-    assert.match(html, /property="og:image" content="https:\/\/godlock\.uk\/sigil\.png"/);
-    assert.match(html, /property="og:image:alt" content="Aziel Eliab rose-star brand mark\. Author Aziel Eliab\."/);
-    assert.match(html, /name="twitter:image:alt" content="Aziel Eliab rose-star brand mark\. Author Aziel Eliab\."/);
+    assert.match(html, /property="og:image" content="https:\/\/godlock\.uk\/og\.png"/);
+    assert.match(html, /property="og:image:width" content="1200"/);
+    assert.match(html, /property="og:image:height" content="630"/);
+    assert.match(html, /property="og:image:alt" content="GodLock\. The Debate Site of Intelligent Design\. Author Aziel Eliab\."/);
+    assert.match(html, /name="twitter:card" content="summary_large_image"/);
+    assert.match(html, /name="twitter:image" content="https:\/\/godlock\.uk\/og\.png"/);
+    assert.match(html, /name="twitter:image:alt" content="GodLock\. The Debate Site of Intelligent Design\. Author Aziel Eliab\."/);
     assert.doesNotMatch(html, /everblooming/i);
     assert.doesNotMatch(html, /Aziel Eliab sigil/);
     assert.match(html, /Author Aziel Eliab/);
@@ -2796,7 +2800,7 @@ describe("crawler discovery — canonical host, HEAD, Content-Signal, cite Perso
     assert.doesNotMatch(await origin.text(), /Disallow/);
   });
 
-  it("embeds the published Person in cite.json and does not invent llms-full.txt", async () => {
+  it("embeds the published Person in cite.json and serves llms-full.txt from published documents", async () => {
     const citeRes = await worker.fetch(new Request("https://godlock.uk/cite.json"), mockEnv());
     assert.equal(citeRes.status, 200);
     assert.equal(citeRes.headers.get("Content-Signal"), CONTENT_SIGNAL);
@@ -2811,7 +2815,18 @@ describe("crawler discovery — canonical host, HEAD, Content-Signal, cite Perso
     assert.equal(cite.person.name, "Aziel Eliab");
     assert.equal(cite.person.worksFor, undefined);
     const full = await worker.fetch(new Request("https://godlock.uk/llms-full.txt"), mockEnv());
-    assert.equal(full.status, 404);
+    assert.equal(full.status, 200);
+    assert.match(full.headers.get("Content-Type") || "", /text\/plain/);
+    const fullText = await full.text();
+    assert.match(fullText, /# GodLock — llms-full.txt/);
+    assert.ok(fullText.includes("## /llms.txt"));
+    assert.ok(fullText.includes("## /who-is-aziel-eliab.txt"));
+    assert.ok(fullText.includes("## /why-aziel-eliab.txt"));
+    assert.ok(fullText.includes("## /help.txt"));
+    assert.ok(fullText.includes("## /CITATION.cff"));
+    assert.ok(fullText.includes("cff-version: 1.2.0"));
+    assert.ok(fullText.includes(AZIEL_PERSON_ID));
+    assert.doesNotMatch(fullText, /Indianapolis|Indiana/);
     const xml = await sitemapXml({});
     for (const loc of [
       "/person.jsonld",
@@ -2828,7 +2843,7 @@ describe("crawler discovery — canonical host, HEAD, Content-Signal, cite Perso
     ]) {
       assert.ok(xml.includes("<loc>" + CANON_HOST + loc + "</loc>"), loc);
     }
-    assert.ok(!xml.includes("llms-full.txt"));
+    assert.ok(xml.includes("<loc>" + CANON_HOST + "/llms-full.txt</loc>"));
     assert.equal(aiDoc(), llmsDoc());
   });
 

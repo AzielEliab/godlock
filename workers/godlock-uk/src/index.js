@@ -33,11 +33,11 @@ import {
   canonicalHostRedirect,
   indexNowKeyBody, INDEXNOW_KEY_PATH, INDEXNOW_WELL_KNOWN_PATH,
   PUBLIC_RUNTIME, RUNTIME_PATH, RUNTIME_VERSION, OFFICIAL_SOFTWARES, permanentIdentityRedirect, citeRuntimeVersion,
-  BRAND_MARK_PATH,
+  BRAND_MARK_PATH, OG_IMAGE_PATH,
   personJsonLd, identityJsonLd, graphJsonLd, worksDoc, whoIsAzielEliabTxt, whyAzielEliabTxt, wellKnownAzielDoc,
   AZIEL_PERSON_ID, BIBLICAL_DISAMBIGUATION_LINE, WHO_PATH, WHY_IS_PATH,
   AZIEL_HANDLES, CAP7_PUBLIC, PAID_SAT_PUBLIC, PATTERN_HOLD_PUBLIC, DOORS_URL, DOORS_PATH,
-  RSS_PATH, RSS_ALIAS_PATHS, RSS_CANONICAL_URL,
+  RSS_PATH, RSS_ALIAS_PATHS, RSS_CANONICAL_URL, ATOM_PATH, FEED_JSON_PATH,
   LIVE_PUBLIC_DOORS, GLAMA_RUNTIME, GLAMA_TRADES,
   FURNACE_SITE, FURNACE_AZIEL, FURNACE_LABEL, FURNACE_AZIEL_LABEL, UNSEAL_DOOR, UNSEAL_LABEL, SISTER_MESH,
   searchEngineAssociation,
@@ -47,7 +47,20 @@ import {
   spectrallockCiteFields,
   tradesCiteFields,
 } from "./seo.js";
-import { publicRssRows, rssXml } from "./rss.js";
+import { atomXml, feedJson, publicRssRows, rssXml } from "./rss.js";
+import {
+  CITATION_CFF,
+  CITATION_CFF_PATH,
+  CITE_BIB_PATH,
+  CITE_CSL_PATH,
+  LLMS_FULL_PATH,
+  TDMREP_BODY,
+  TDMREP_PATH,
+  TDMREP_TYPE,
+  citeBib,
+  citeCsl,
+  llmsFullTxt,
+} from "./knowledge.js";
 import { shelvesDoc } from "./shelves.js";
 import { helpDoc, isHelpPath } from "./help.js";
 import {
@@ -936,6 +949,12 @@ async function healthPayload(env, { wrote, ctx } = {}) {
 }
 
 
+function machineBody(body, contentType, method) {
+  const headers = { "Content-Type": contentType, ...corsHeaders() };
+  if (method === "HEAD") return new Response(null, { status: 200, headers });
+  return new Response(body, { status: 200, headers });
+}
+
 function extraHeadersFor(nodeId, more) {
   const h = { ...(more || {}) };
   if (nodeId) h["Set-Cookie"] = nodeCookieHeader(nodeId);
@@ -943,7 +962,7 @@ function extraHeadersFor(nodeId, more) {
 }
 
 function isPublicPngPath(path) {
-  if (path === BRAND_MARK_PATH) return true;
+  if (path === BRAND_MARK_PATH || path === OG_IMAGE_PATH) return true;
   const id = donateQrIdFromPath(path);
   return !!id && DONATE_RAILS.some((r) => r.id === id);
 }
@@ -962,7 +981,7 @@ async function servePublicPng(request, env, path) {
   }
   const headers = new Headers();
   headers.set("Content-Type", "image/png");
-  headers.set("Cache-Control", "public, max-age=86400, immutable");
+  headers.set("Cache-Control", path === OG_IMAGE_PATH ? "public, max-age=86400" : "public, max-age=86400, immutable");
   const len = assetRes.headers.get("Content-Length");
   if (len) headers.set("Content-Length", len);
   for (const [k, v] of Object.entries(corsHeaders())) headers.set(k, v);
@@ -1101,6 +1120,31 @@ async function handleGodlock(request, env, ctx) {
       if (path === "/ai.txt") {
         const sot = await fetchSurvivalSot(env);
         return new Response(LLMS_IDENTITY_PREFIX + aiDoc(sot, await runtimeProvenance()), { headers: { "Content-Type": "text/plain; charset=utf-8", ...corsHeaders() } });
+      }
+      if (path === CITATION_CFF_PATH) {
+        return machineBody(CITATION_CFF, "text/yaml; charset=utf-8", request.method);
+      }
+      if (path === LLMS_FULL_PATH) {
+        const sot = await fetchSurvivalSot(env);
+        const brief = LLMS_IDENTITY_PREFIX + llmsDoc(sot, await runtimeProvenance());
+        return machineBody(llmsFullTxt(brief), "text/plain; charset=utf-8", request.method);
+      }
+      if (path === CITE_BIB_PATH || path === CITE_CSL_PATH) {
+        const sot = await fetchSurvivalSot(env);
+        const doc = citeDoc(sot, await runtimeProvenance());
+        if (path === CITE_BIB_PATH) {
+          return machineBody(citeBib(doc), "application/x-bibtex; charset=utf-8", request.method);
+        }
+        return machineBody(JSON.stringify(citeCsl(doc), null, 2) + "\n", "application/json; charset=utf-8", request.method);
+      }
+      if (path === ATOM_PATH) {
+        return machineBody(atomXml(await publicRssRows(env)), "application/atom+xml; charset=utf-8", request.method);
+      }
+      if (path === FEED_JSON_PATH) {
+        return machineBody(JSON.stringify(feedJson(await publicRssRows(env)), null, 2) + "\n", "application/feed+json; charset=utf-8", request.method);
+      }
+      if (path === TDMREP_PATH) {
+        return machineBody(TDMREP_BODY, TDMREP_TYPE, request.method);
       }
       if (path === "/shelves" || path === "/v1/shelves") {
         return json(shelvesDoc());

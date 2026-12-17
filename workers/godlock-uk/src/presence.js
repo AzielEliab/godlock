@@ -25,7 +25,9 @@ const LIBRARY_UA = /curl\/|wget\/|python-requests|python-urllib|aiohttp\/|httpx\
 
 const MACHINE_PATHS = new Set([
   "/count", "/stats", "/health", "/mesh",
-  "/robots.txt", "/sitemap.xml", "/rss.xml", "/rss", "/feed", "/feed.xml", "/cite.json", "/llms.txt", "/ai.txt",
+  "/robots.txt", "/sitemap.xml", "/rss.xml", "/rss", "/feed", "/feed.xml", "/atom.xml", "/feed.json",
+  "/cite.json", "/cite.bib", "/cite.csl.json", "/CITATION.cff", "/llms.txt", "/llms-full.txt", "/ai.txt",
+  "/og.png", "/.well-known/tdmrep.json",
   "/openapi.json", "/mcp.json", "/person.jsonld", "/identity.jsonld", "/graph.jsonld",
   "/help", "/help.txt", "/HELP.txt", "/addendum.txt",
 ]);

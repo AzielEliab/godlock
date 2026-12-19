@@ -12,6 +12,9 @@ Human text is the default. Add ``--json`` for the same records as JSON.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import errno
+import os
 import json
 import re
 import sys
@@ -327,6 +330,80 @@ def _format_lumen(info: dict) -> str:
     )
 
 
+# --- Port fallback (ARCH-001 port collisions) ---------------------------------
+# The documented default port stays the first try. When the caller did not pick a
+# port and the default is taken (EADDRINUSE on bind), bind the next free port in
+# default..default+PORT_FALLBACK_SPAN directly (no connect_ex probe). An explicit
+# --port never moves: it fails with an accurate "already in use" message.
+PORT_FALLBACK_SPAN = 20
+
+
+def port_in_use(exc: OSError) -> bool:
+    if isinstance(exc, OSError) and (exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) == 10048):
+        return True
+    # asyncio.start_server reports a busy port as an OSError subclass.
+    return "address already in use" in str(exc).lower() or "10048" in str(exc)
+
+
+def bind_with_fallback(factory, host: str, port: int, fallback: bool):
+    """Call factory(host, candidate) which binds; return (server, bound_port).
+
+    factory must raise OSError (or the app's own bind error) when the port is taken.
+    """
+    port = int(port)
+    if not fallback or port <= 0:
+        return factory(host, port), port
+    last_exc: OSError | None = None
+    for candidate in range(port, min(port + PORT_FALLBACK_SPAN, 65535) + 1):
+        try:
+            return factory(host, candidate), candidate
+        except OSError as exc:
+            if not port_in_use(exc):
+                raise
+            last_exc = exc
+    raise OSError(
+        errno.EADDRINUSE,
+        f"no free port in {port}-{min(port + PORT_FALLBACK_SPAN, 65535)} ({last_exc})",
+    )
+
+
+def cli_port_choice(port, default_port: int, argv=None, env_names=()):
+    """Return (port, fallback). fallback is False when --port (or a port env var) was given."""
+    # argv=None means the process arguments; pass the argv that argparse parsed.
+    args = list(sys.argv[1:] if argv is None else argv)
+    if any(a == "--port" or a.startswith("--port=") for a in args):
+        return (default_port if port is None else int(port)), False
+    for name in env_names:
+        raw = (os.environ.get(name) or "").strip()
+        if raw:
+            try:
+                return int(raw), False
+            except ValueError:
+                raise ValueError(f"{name} must be an integer port (got {raw!r}).") from None
+    return (default_port if port is None else int(port)), True
+# --- end port fallback --------------------------------------------------------
+
+
+def _bind_listener(host: str, port: int):
+    """Bind host:port and return the listening socket (raises OSError, e.g. EADDRINUSE).
+
+    Uses asyncio's own bind so this module does not import socket (GodLock design:
+    no raw sockets in app code). The listening socket is duplicated and the asyncio
+    server closed, then handed to uvicorn, so the port is held continuously."""
+
+    async def _bind():
+        return await asyncio.start_server(lambda reader, writer: writer.close(), host, port)
+
+    server = asyncio.run(_bind())
+    try:
+        sock = server.sockets[0].dup()
+    finally:
+        server.close()
+        asyncio.run(server.wait_closed())
+    sock.setblocking(False)
+    return sock
+
+
 def _run_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -345,17 +422,41 @@ def _run_serve(args: argparse.Namespace) -> int:
     prompt = format_prompt(update)
     if prompt:
         sys.stderr.write(prompt + "\n")
+    port, fallback = cli_port_choice(
+        int(args.port), DEFAULT_BIND_PORT, argv=getattr(args, "_raw_argv", None)
+    )
+    try:
+        sock, _bound = bind_with_fallback(_bind_listener, args.host, port, fallback)
+    except OSError as exc:
+        if not port_in_use(exc):
+            raise
+        sys.stderr.write(
+            f"Could not listen on {args.host}:{port}: address already in use "
+            "(by GodLock or another local app). Try: godlock ui --port <other port>\n"
+        )
+        return 1
+    bound_port = int(sock.getsockname()[1])
     app = create_app(
         engine=engine,
         persist=args.persist,
         data_dir=_data_dir(args),
         bind_host=args.host,
-        bind_port=args.port,
+        bind_port=bound_port,
         update=update,
     )
-    sys.stdout.write(f"Open http://{args.host}:{args.port}/\n")
+    if bound_port != port:
+        sys.stdout.write(
+            f"Port {port} is already in use (by GodLock or another local app); "
+            f"using port {bound_port} instead.\n"
+        )
+    sys.stdout.write(f"Open http://{args.host}:{bound_port}/\n")
     sys.stdout.flush()
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    try:
+        uvicorn.Server(
+            uvicorn.Config(app, host=args.host, port=bound_port, log_level="info")
+        ).run(sockets=[sock])
+    finally:
+        sock.close()
     return 0
 
 
@@ -413,6 +514,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return doctor_cli(as_json=_wants_json(args))
 
     if args.cmd in ("serve", "ui"):
+        args._raw_argv = cleaned
         return _run_serve(args)
 
     engine = _engine(args)
